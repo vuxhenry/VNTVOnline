@@ -21,6 +21,15 @@ const CATEGORY_INDEX = new Map<string, number>(CATEGORY_ORDER.map((c, i) => [c, 
 
 const VI_COLLATOR = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
 
+/**
+ * Excludes unwanted event/commentator/CCTV/TV360 prefix channels ("BLV", "Sự kiện", "CCTV", "TV360").
+ */
+export function isBlockedChannelTitle(title: string): boolean {
+  const t = (title || '').trim();
+  if (!t) return true;
+  return /^(?:blv|sự\s*kiện|su\s*kien|cctv|tv360)(?:$|[\s+\-_.:0-9])/i.test(t);
+}
+
 export function normalizeChannelCategory(rawCategory: string, title: string): string {
   // Preserve explicit custom private playlist category labels
   if (rawCategory && rawCategory.startsWith('🔒')) return rawCategory;
@@ -212,10 +221,12 @@ function getWithinCategoryRank(ch: Channel): number {
  * VTV -> VTVcab -> HTV & HTVC -> Phim & Giải trí -> Thể thao & Sự kiện -> Quốc tế -> Địa phương -> SCTV -> Thiếu nhi -> Radio
  */
 export function sortChannelsByCategory(list: Channel[]): Channel[] {
-  const normalized = list.map((ch) => ({
-    ...ch,
-    category: normalizeChannelCategory(ch.category, ch.title)
-  }));
+  const normalized = list
+    .filter((ch) => !isBlockedChannelTitle(ch.title))
+    .map((ch) => ({
+      ...ch,
+      category: normalizeChannelCategory(ch.category, ch.title)
+    }));
 
   normalized.sort((a, b) => {
     const aVtv1 = a.id.toLowerCase() === 'vtv1' || /^vtv\s*1(?:\b|\s|$)/i.test(a.title.trim());

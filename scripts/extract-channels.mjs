@@ -182,8 +182,11 @@ function parseM3U(text, sourceTag) {
 // Step 1: Collect candidate channels & sources from local APK + 4 fresh public playlists
 const channelMap = new Map();
 
+const BLOCKED_PREFIX_RE = /^(?:blv|sự\s*kiện|su\s*kien|cctv|tv360)(?:$|[\s+\-_.:0-9])/i;
+
 function addCandidate({ key, id, title, tvgId, logo, category, order, candidate }) {
   if (!key || !title || !candidate?.url) return;
+  if (BLOCKED_PREFIX_RE.test(title.trim())) return;
   let ch = channelMap.get(key);
   if (!ch) {
     ch = {

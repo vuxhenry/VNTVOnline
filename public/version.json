@@ -2,5 +2,5 @@
   "version": "3.0.0",
   "versionCode": 3,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline-release.apk",
-  "changelog": "VNTVOnline v3.0.0: 518 kênh trực tuyến hoạt động ổn định (khôi phục HBO, Cinemax, Warner TV, Cartoon Network, BBC Cbeebies, Dmax, Dreamworks từ GetOut gốc + 6 nguồn IPTV Việt Nam mới), tự động cập nhật & sắp xếp chuẩn VTV → VTVcab → HTV → Phim → Thể thao → Quốc tế → Địa phương, tối ưu điều hướng remote Google TV / Android TV."
+  "changelog": "VNTVOnline v3.0.0: 476 kênh trực tuyến hoạt động ổn định (đã loại bỏ các kênh BLV, Sự kiện, CCTV, TV360; đưa nguồn tự thêm vào cuối danh sách), tự động cập nhật & sắp xếp chuẩn VTV → VTVcab → HTV → Phim → Thể thao → Quốc tế → Địa phương."
 }

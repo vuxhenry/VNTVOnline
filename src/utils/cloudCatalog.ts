@@ -4,7 +4,7 @@ import { buildProxyUrl } from './streamResolver';
 import { sortChannelsByCategory } from './channelSort';
 
 const CLOUD_CATALOG_URL_KEY = 'vntvonline_cloud_catalog_url_v2';
-const CLOUD_CATALOG_CACHE_KEY = 'vntvonline_cloud_catalog_cache_v3_plus';
+const CLOUD_CATALOG_CACHE_KEY = 'vntvonline_cloud_catalog_cache_v3_1';
 const AUTO_SYNC_STARTUP_KEY = 'vntvonline_auto_sync_startup_v1';
 
 export const DEFAULT_CLOUD_CATALOG_URL =

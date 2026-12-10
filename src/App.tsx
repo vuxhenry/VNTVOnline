@@ -134,17 +134,23 @@ export function App() {
   const slotOsdTimerRef = useRef<number | null>(null);
   const numTimerRef = useRef<number | null>(null);
 
-  // Unified single full channel list — pinned favorites at top (#3), strictly ordered VTV -> VTVcab -> HTV -> Phim -> Thể thao -> Quốc tế -> Địa phương -> ...
+  // Unified single full channel list — pinned favorites at top, built-in channels sorted canonically, user-added custom playlists appended at the END
   const channels = useMemo(() => {
     const favSet = new Set(favorites);
-    const customChannels = customPlaylists
+    const visibleBase = sortChannelsByCategory(
+      baseChannels.filter((ch) => !ch.isPrivate || adultUnlocked)
+    );
+    const visibleCustom = customPlaylists
       .filter((pl) => !pl.isPrivate || adultUnlocked)
-      .flatMap((pl) => pl.channels);
+      .flatMap((pl) => pl.channels)
+      .filter((ch) => !ch.isPrivate || adultUnlocked);
 
-    const visible = [...baseChannels, ...customChannels].filter((ch) => !ch.isPrivate || adultUnlocked);
-    const pinned = sortChannelsByCategory(visible.filter((ch) => favSet.has(ch.id)));
-    const regular = sortChannelsByCategory(visible.filter((ch) => !favSet.has(ch.id)));
-    return [...pinned, ...regular].map((ch, idx) => ({
+    const pinnedBase = visibleBase.filter((ch) => favSet.has(ch.id));
+    const pinnedCustom = visibleCustom.filter((ch) => favSet.has(ch.id));
+    const regularBase = visibleBase.filter((ch) => !favSet.has(ch.id));
+    const regularCustom = visibleCustom.filter((ch) => !favSet.has(ch.id));
+
+    return [...pinnedBase, ...pinnedCustom, ...regularBase, ...regularCustom].map((ch, idx) => ({
       ...ch,
       number: idx + 1
     }));
