@@ -3,8 +3,10 @@ package vn.vntvonline.app;
 import android.graphics.Color;
 import android.net.Uri;
 import android.util.Base64;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
@@ -16,6 +18,7 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.dash.DashMediaSource;
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
@@ -49,6 +52,7 @@ import org.json.JSONObject;
 public class NativePlayerPlugin extends Plugin {
     private ExoPlayer exoPlayer;
     private PlayerView playerView;
+    private boolean wasPlayingBeforeStop = false;
 
     @PluginMethod
     public void isAvailable(PluginCall call) {
@@ -98,15 +102,18 @@ public class NativePlayerPlugin extends Plugin {
                     dsFactory.setDefaultRequestProperties(headers);
                 }
 
-                exoPlayer = new ExoPlayer.Builder(getContext()).build();
+                DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(getContext())
+                    .setEnableDecoderFallback(true);
+                exoPlayer = new ExoPlayer.Builder(getContext(), renderersFactory).build();
                 exoPlayer.setVolume(Math.max(0f, Math.min(1f, volume)));
-                playerView.setPlayer(exoPlayer);
-                playerView.setVisibility(View.VISIBLE);
-
-                // Make Capacitor WebView transparent so hardware SurfaceView shines behind HTML HUD
-                if (getBridge() != null && getBridge().getWebView() != null) {
-                    getBridge().getWebView().setBackgroundColor(Color.TRANSPARENT);
+                if (playerView != null) {
+                    playerView.setVisibility(View.VISIBLE);
+                    playerView.setPlayer(exoPlayer);
+                    playerView.onResume();
                 }
+
+                // Make Capacitor WebView & its parent container transparent so TextureView renders cleanly behind HTML HUD
+                setWebViewTransparent(true);
 
                 exoPlayer.addListener(new Player.Listener() {
                     @Override
@@ -152,7 +159,7 @@ public class NativePlayerPlugin extends Plugin {
                         LocalMediaDrmCallback drmCallback = new LocalMediaDrmCallback(clearKeyJson.getBytes(StandardCharsets.UTF_8));
                         DefaultDrmSessionManager drmManager = new DefaultDrmSessionManager.Builder()
                             .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
-                            .setMultiSession(false)
+                            .setMultiSession(true)
                             .build(drmCallback);
                         dashFactory.setDrmSessionManagerProvider(unused -> drmManager);
                     }
@@ -178,14 +185,13 @@ public class NativePlayerPlugin extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         getActivity().runOnUiThread(() -> {
+            wasPlayingBeforeStop = false;
             releasePlayerOnly();
             if (playerView != null) {
                 playerView.setPlayer(null);
                 playerView.setVisibility(View.GONE);
             }
-            if (getBridge() != null && getBridge().getWebView() != null) {
-                getBridge().getWebView().setBackgroundColor(Color.parseColor("#090b10"));
-            }
+            setWebViewTransparent(false);
             call.resolve();
         });
     }
@@ -242,9 +248,10 @@ public class NativePlayerPlugin extends Plugin {
         if (playerView != null) return;
         ViewGroup root = getActivity().findViewById(android.R.id.content);
         if (root == null) return;
-        playerView = new PlayerView(getContext());
+        playerView = (PlayerView) LayoutInflater.from(getContext()).inflate(R.layout.native_player_view, root, false);
         playerView.setUseController(false);
         playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        playerView.setKeepContentOnPlayerReset(false);
         playerView.setBackgroundColor(Color.BLACK);
         playerView.setLayoutParams(new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -252,6 +259,17 @@ public class NativePlayerPlugin extends Plugin {
         ));
         playerView.setVisibility(View.GONE);
         root.addView(playerView, 0);
+    }
+
+    private void setWebViewTransparent(boolean transparent) {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        WebView webView = getBridge().getWebView();
+        int bgColor = transparent ? Color.TRANSPARENT : Color.parseColor("#090b10");
+        webView.setBackgroundColor(bgColor);
+        if (webView.getParent() instanceof View) {
+            ((View) webView.getParent()).setBackgroundColor(Color.TRANSPARENT);
+        }
+        webView.invalidate();
     }
 
     private void releasePlayerOnly() {
@@ -327,7 +345,51 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnStart() {
+        super.handleOnStart();
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(() -> {
+            if (playerView != null && playerView.getVisibility() == View.VISIBLE) {
+                playerView.onResume();
+            }
+            if (exoPlayer != null && wasPlayingBeforeStop) {
+                wasPlayingBeforeStop = false;
+                exoPlayer.setPlayWhenReady(true);
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(() -> {
+            if (playerView != null && playerView.getVisibility() == View.VISIBLE) {
+                playerView.onResume();
+                setWebViewTransparent(true);
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnStop() {
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> {
+                if (exoPlayer != null) {
+                    wasPlayingBeforeStop = exoPlayer.getPlayWhenReady();
+                    exoPlayer.setPlayWhenReady(false);
+                }
+                if (playerView != null) {
+                    playerView.onPause();
+                }
+            });
+        }
+        super.handleOnStop();
+    }
+
+    @Override
     protected void handleOnDestroy() {
+        wasPlayingBeforeStop = false;
         releasePlayerOnly();
         super.handleOnDestroy();
     }

@@ -10,10 +10,13 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 
 Set-Location $PSScriptRoot
 npm run build
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 npx cap sync android
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Set-Location "$PSScriptRoot\android"
 .\gradlew.bat assembleRelease --no-daemon
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $apkRelease = "$PSScriptRoot\android\app\build\outputs\apk\release\app-release.apk"
 $relDir = "$PSScriptRoot\releases"

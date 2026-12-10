@@ -16,13 +16,13 @@
     color: #f1f5f9;
     overflow: hidden;
   }
+}
 
-  /* Transparent WebView backdrop when Native AndroidX Media3 ExoPlayer renders hardware video behind */
-  html.native-exo-active,
-  html.native-exo-active body,
-  html.native-exo-active #root {
-    background-color: transparent !important;
-  }
+/* Transparent WebView backdrop when Native AndroidX Media3 ExoPlayer renders hardware video behind */
+html.native-exo-active,
+html.native-exo-active body,
+html.native-exo-active #root {
+  background-color: transparent !important;
 }
 
 /* Crisp focus ring for Android TV D-Pad & keyboard navigation */

@@ -32,6 +32,9 @@ import { buildProxyUrl, resolveStreamSource } from '../utils/streamResolver';
 import { formatTimeHM } from '../utils/epgService';
 import { NativePlayer } from '../utils/nativePlayer';
 
+// 1x1 transparent GIF prevents Android System WebView from painting its giant grey default play poster
+const TRANSPARENT_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 interface VideoPlayerProps {
   channel: Channel | null;
   epg?: ChannelEpg | null;
@@ -124,6 +127,13 @@ export function VideoPlayer({
   const [retryToken, setRetryToken] = useState(0);
   const [forceProxy, setForceProxy] = useState(false);
   const [nativeActive, setNativeActive] = useState(false);
+  const nativeActiveRef = useRef(false);
+  const playbackSeqRef = useRef(0);
+
+  const setNativeActiveState = useCallback((active: boolean) => {
+    nativeActiveRef.current = active;
+    setNativeActive(active);
+  }, []);
 
   // Quality selector state (#8)
   const [qualities, setQualities] = useState<VideoQualityLevel[]>([]);
@@ -139,7 +149,10 @@ export function VideoPlayer({
 
   const activeSource = channel?.sources[sourceIndex] ?? channel?.sources[0] ?? null;
   const isRadio = channel?.category === 'Radio' || activeSource?.type === 'audio';
-  const shouldUseNativeExo = Boolean(useNativeExo && !compact && !dualMode && !isRadio);
+  // Native ExoPlayer renders fullscreen behind a transparent WebView, so only activate in fullscreen single-player mode
+  const shouldUseNativeExo = Boolean(
+    useNativeExo && (fillScreen || isBrowserFullscreen) && !compact && !dualMode && !isRadio
+  );
 
   useEffect(() => {
     setForceProxy(false);
@@ -377,7 +390,7 @@ export function VideoPlayer({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [showHud, fillScreen, toolbarKeyNav, blockToolbarKeys, dualMode, isSelectedSlot, sourceMenuOpen, qualityMenuOpen, revealHud, hideHud]);
 
-  const cleanupEngines = useCallback(async () => {
+  const cleanupWebEngines = useCallback(async () => {
     if (loadTimerRef.current) {
       window.clearTimeout(loadTimerRef.current);
       loadTimerRef.current = null;
@@ -392,18 +405,20 @@ export function VideoPlayer({
       } catch {}
       shakaRef.current = null;
     }
-    if (useNativeExo) {
-      try {
-        await NativePlayer.stop();
-      } catch {}
-      setNativeActive(false);
-    }
     if (videoRef.current) {
       videoRef.current.pause();
       videoRef.current.removeAttribute('src');
       videoRef.current.load();
     }
-  }, [useNativeExo]);
+  }, []);
+
+  const stopNativePlayer = useCallback(async () => {
+    if (!nativeActiveRef.current && !useNativeExo) return;
+    setNativeActiveState(false);
+    try {
+      await NativePlayer.stop();
+    } catch {}
+  }, [useNativeExo, setNativeActiveState]);
 
   const tryFallbackOrFail = useCallback(
     (reason: string, allowProxyRetry = false) => {
@@ -430,13 +445,17 @@ export function VideoPlayer({
   useEffect(() => {
     if (!channel || !activeSource) return;
 
+    const mySeq = ++playbackSeqRef.current;
     let cancelled = false;
     const abortCtrl = new AbortController();
     let exoStateSub: { remove: () => Promise<void> } | null = null;
     let exoQualSub: { remove: () => Promise<void> } | null = null;
 
     const startPlayback = async () => {
-      await cleanupEngines();
+      await cleanupWebEngines();
+      if (!shouldUseNativeExo && nativeActiveRef.current) {
+        await stopNativePlayer();
+      }
       if (cancelled) return;
 
       setErrorMsg('');
@@ -465,7 +484,7 @@ export function VideoPlayer({
           try {
             const avail = await NativePlayer.isAvailable();
             if (avail?.available && !cancelled) {
-              setNativeActive(true);
+              setNativeActiveState(true);
               exoStateSub = await NativePlayer.addListener('playerState', (ev) => {
                 if (cancelled) return;
                 if (ev.state === 'playing') {
@@ -480,7 +499,7 @@ export function VideoPlayer({
                   setStatus('loading');
                 } else if (ev.state === 'error') {
                   clearWatchdog();
-                  setNativeActive(false);
+                  void stopNativePlayer();
                   tryFallbackOrFail(ev.message || 'Lỗi ExoPlayer native', false);
                 }
               });
@@ -501,7 +520,7 @@ export function VideoPlayer({
             }
           } catch {
             // Fall through gracefully to WebView Shaka/hls.js if native ExoPlayer is unavailable
-            setNativeActive(false);
+            await stopNativePlayer();
           }
         }
 
@@ -723,6 +742,9 @@ export function VideoPlayer({
         };
       } catch (err) {
         if (!cancelled) {
+          if (nativeActiveRef.current) {
+            await stopNativePlayer();
+          }
           const msg = err instanceof Error ? err.message : 'Lỗi kết nối luồng phát';
           tryFallbackOrFail(msg, true);
         }
@@ -736,9 +758,26 @@ export function VideoPlayer({
       abortCtrl.abort();
       void exoStateSub?.remove();
       void exoQualSub?.remove();
-      void cleanupEngines();
+      void cleanupWebEngines();
+      // Only stop Native ExoPlayer if this effect is unmounting / not immediately superseded by a newer playback effect
+      queueMicrotask(() => {
+        if (playbackSeqRef.current === mySeq && nativeActiveRef.current) {
+          void stopNativePlayer();
+        }
+      });
     };
-  }, [channel?.id, sourceIndex, retryToken, forceProxy, shouldUseNativeExo, cleanupEngines, revealHud, tryFallbackOrFail]);
+  }, [
+    channel?.id,
+    sourceIndex,
+    retryToken,
+    forceProxy,
+    shouldUseNativeExo,
+    cleanupWebEngines,
+    stopNativePlayer,
+    setNativeActiveState,
+    revealHud,
+    tryFallbackOrFail
+  ]);
 
   // Apply manual quality selection (#8)
   const applyQuality = useCallback(
@@ -919,19 +958,24 @@ export function VideoPlayer({
             }`
       }`}
     >
-      {/* HTML5 video element (hidden when Native ExoPlayer renders behind WebView) */}
+      {/* HTML5 video element (hidden with display:none when Native ExoPlayer renders behind WebView) */}
       <video
         ref={videoRef}
         playsInline
         autoPlay
+        poster={TRANSPARENT_POSTER}
         onPlaying={() => {
           setIsPlaying(true);
           setStatus('playing');
         }}
         onPause={() => setIsPlaying(false)}
         onDoubleClick={toggleFullscreen}
-        className={`w-full h-full object-contain ${nativeActive ? 'opacity-0 pointer-events-none' : 'bg-black'} ${
-          isRadio ? 'opacity-0' : 'opacity-100'
+        className={`w-full h-full object-contain ${
+          nativeActive
+            ? 'hidden pointer-events-none'
+            : isRadio
+              ? 'opacity-0 pointer-events-none'
+              : 'bg-black opacity-100'
         }`}
       />
 
