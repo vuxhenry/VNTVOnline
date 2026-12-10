@@ -16,6 +16,3 @@ android/*.jks
 android/*.keystore
 android/keystore.properties
 
-# Skip redundant local APK alias (keep VNTVOnline-release.apk & versioned release)
-releases/VNTVOnline.apk
-

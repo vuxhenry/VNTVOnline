@@ -1,6 +1,6 @@
 {
   "version": "3.0.0",
   "versionCode": 3,
-  "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline-release.apk",
+  "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
   "changelog": "VNTVOnline v3.0.0: 476 kênh trực tuyến hoạt động ổn định (đã loại bỏ các kênh BLV, Sự kiện, CCTV, TV360; đưa nguồn tự thêm vào cuối danh sách), tự động cập nhật & sắp xếp chuẩn VTV → VTVcab → HTV → Phim → Thể thao → Quốc tế → Địa phương."
 }

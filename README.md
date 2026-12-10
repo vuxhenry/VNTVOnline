@@ -3,9 +3,8 @@
 Ứng dụng xem truyền hình trực tuyến miễn phí cho **Web, Máy tính bảng & Google TV / Android TV** (React + TypeScript + Capacitor + Native AndroidX Media3 ExoPlayer).
 
 ## Tải bản cài đặt mới nhất (v3.0.0)
-- **Android / Tablet / Google TV APK (Signed Release):**
-  - [Tải VNTVOnline-release.apk (Mới nhất)](https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline-release.apk)
-  - [Tải VNTVOnline-v3.0.0-release.apk](https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline-v3.0.0-release.apk)
+- **Android / Tablet / Google TV APK:**
+  - [Tải VNTVOnline.apk (v3.0.0)](https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk)
 
 ## Liên kết cập nhật Online (đã cấu hình sẵn trong ứng dụng)
 - **Cloud Catalog (476 kênh trực tuyến đã kiểm chứng):**

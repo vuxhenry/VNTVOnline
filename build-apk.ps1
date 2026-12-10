@@ -18,6 +18,5 @@ Set-Location "$PSScriptRoot\android"
 $apkRelease = "$PSScriptRoot\android\app\build\outputs\apk\release\app-release.apk"
 $relDir = "$PSScriptRoot\releases"
 New-Item -ItemType Directory -Force -Path $relDir | Out-Null
-Copy-Item -Force $apkRelease "$relDir\VNTVOnline-release.apk"
 Copy-Item -Force $apkRelease "$relDir\VNTVOnline.apk"
-Write-Host "Signed Release APK complete: $relDir\VNTVOnline-release.apk" -ForegroundColor Green
+Write-Host "Signed APK complete: $relDir\VNTVOnline.apk" -ForegroundColor Green
