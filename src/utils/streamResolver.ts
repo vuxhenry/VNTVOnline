@@ -1,6 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { Channel, StreamSource } from '../types';
-import { normalizeChannelCategory, sortChannelsByCategory } from './channelSort';
+import { isAdultChannel, normalizeChannelCategory, sortChannelsByCategory } from './channelSort';
 
 export interface ResolvedStream {
   url: string;
@@ -219,14 +219,27 @@ export function parseM3UTextToChannels(
         const key = normalizeTitleKey(pending.title, pending.tvgId) || `ch${num}`;
         const hasCustomHeaders = Object.keys(pending.headers).length > 0;
 
+        const isPrivateChannel = Boolean(
+          options.isPrivate ||
+            isAdultChannel({
+              id: key,
+              title: pending.title,
+              category: pending.group,
+              tvgId: pending.tvgId,
+              sources: [{ url: line, type: isDash ? 'dash' : isAudio ? 'audio' : 'hls', label: '' }]
+            })
+        );
+
         result.push({
           number: num++,
           id: `${options.prefixId || 'm3u'}-${key}-${num}`,
           title: pending.title,
           tvgId: pending.tvgId,
           logo: pending.logo,
-          category: normalizeRemoteCategory(pending.group, pending.title, options.categoryOverride),
-          isPrivate: options.isPrivate,
+          category: isPrivateChannel
+            ? options.categoryOverride || '🔒 Adult 18+'
+            : normalizeRemoteCategory(pending.group, pending.title, options.categoryOverride),
+          isPrivate: isPrivateChannel,
           sources: [
             {
               url: line,
@@ -271,11 +284,12 @@ export async function fetchCustomM3UPlaylist(
 }
 
 /**
- * Fetches live remote M3U sources and merges new/updated links cleanly.
+ * Fetches live remote M3U sources (including optional PIN-locked adult M3U sources) and merges new/updated links cleanly.
  */
 export async function fetchAndMergeRemoteM3Us(
   remoteUrls: string[],
-  baseChannels: Channel[]
+  baseChannels: Channel[],
+  adultRemoteUrls: string[] = []
 ): Promise<{ channels: Channel[]; addedSources: number; addedChannels: number }> {
   const merged = baseChannels.map((ch) => ({
     ...ch,
@@ -291,25 +305,45 @@ export async function fetchAndMergeRemoteM3Us(
   let addedSources = 0;
   let addedChannels = 0;
 
-  for (const remoteUrl of remoteUrls) {
+  const jobs: Array<{ url: string; forcePrivate: boolean }> = [
+    ...remoteUrls.map((url) => ({ url, forcePrivate: false })),
+    ...adultRemoteUrls.map((url) => ({ url, forcePrivate: true }))
+  ];
+
+  for (const job of jobs) {
     let text = '';
     try {
-      text = await fetchTextResilient(remoteUrl);
+      text = await fetchTextResilient(job.url);
     } catch {
       continue;
     }
 
-    const parsed = parseM3UTextToChannels(text, { prefixId: 'live', startNumber: merged.length + 1 });
+    const parsed = parseM3UTextToChannels(text, {
+      prefixId: job.forcePrivate ? 'adult' : 'live',
+      categoryOverride: job.forcePrivate ? '🔒 Adult 18+' : undefined,
+      isPrivate: job.forcePrivate,
+      startNumber: merged.length + 1
+    });
     for (const item of parsed) {
       const src = item.sources[0];
       if (!src) continue;
+      // Upgrade known HTTPS-capable adult stream hosts to avoid mixed-content blocks on web
+      const normalizedUrl = src.url.replace(
+        /^http:\/\/(live\.mycamtv\.com|cdn\.adultiptv\.net|play\.iptvxxx\.net|fasterwebtv\.com)\//i,
+        'https://$1/'
+      );
+      const normalizedSrc = { ...src, url: normalizedUrl };
       const key = normalizeTitleKey(item.title, item.tvgId);
       const existing = byKey.get(key) || byKey.get(normalizeTitleKey(item.title));
 
       if (existing) {
-        if (!existing.sources.some((s) => s.url === src.url)) {
+        if (job.forcePrivate) {
+          existing.isPrivate = true;
+          existing.category = '🔒 Adult 18+';
+        }
+        if (!existing.sources.some((s) => s.url === normalizedSrc.url)) {
           existing.sources.push({
-            ...src,
+            ...normalizedSrc,
             label: `S${existing.sources.length + 1} · Cập nhật`
           });
           addedSources++;
@@ -318,8 +352,9 @@ export async function fetchAndMergeRemoteM3Us(
       } else {
         const newCh: Channel = {
           ...item,
+          ...(job.forcePrivate ? { isPrivate: true, category: '🔒 Adult 18+' } : {}),
           number: merged.length + 1,
-          sources: [{ ...src, label: 'S1 · Cập nhật' }]
+          sources: [{ ...normalizedSrc, label: 'S1 · Cập nhật' }]
         };
         merged.push(newCh);
         byKey.set(key, newCh);

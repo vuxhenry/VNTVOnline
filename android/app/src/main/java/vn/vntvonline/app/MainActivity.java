@@ -3,18 +3,27 @@ package vn.vntvonline.app;
 import android.app.UiModeManager;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.PixelFormat;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.io.ByteArrayInputStream;
@@ -25,19 +34,33 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
+    private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2500L;
+
     private String deviceFormFactor = "phone";
     private QrSyncServer qrSyncServer;
     private volatile boolean textInputActive = false;
     private volatile boolean overlayOpen = false;
+    private long lastBackPressMs = 0L;
+    private Toast exitToast;
+    private boolean isExiting = false;
+    private volatile boolean suppressUserLeaveExitOnce = false;
+
+    public void suppressNextUserLeaveExit() {
+        suppressUserLeaveExitOnce = true;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Register AndroidX Media3 ExoPlayer native Capacitor plugin
+        // Register native Capacitor plugins (Media3 ExoPlayer & In-App OTA Updater)
         registerPlugin(NativePlayerPlugin.class);
+        registerPlugin(AppUpdaterPlugin.class);
 
         super.onCreate(savedInstanceState);
 
         deviceFormFactor = detectDeviceFormFactor();
+
+        // Ensure window supports translucent compositing for SurfaceView behind transparent WebView on Google TV
+        getWindow().setFormat(PixelFormat.TRANSLUCENT);
 
         // Start lightweight LAN QR M3U receiver for Phone -> TV sync
         qrSyncServer = new QrSyncServer();
@@ -50,6 +73,14 @@ public class MainActivity extends BridgeActivity {
         if ("tv".equals(deviceFormFactor) || "tablet".equals(deviceFormFactor)) {
             enableImmersiveFullscreen();
         }
+
+        // Intercept Android 13+ / targetSdk 35 Predictive Back & system back presses uniformly
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                handleBackNavigation();
+            }
+        });
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
@@ -66,7 +97,12 @@ public class MainActivity extends BridgeActivity {
 
             webView.addJavascriptInterface(new VntvNativeBridge(), "VNTVNative");
 
-            // Native CORS & custom-header stream proxy for /__proxy?url=...
+            // Keep WebView focusable & focused so Google TV D-Pad remote keys never get dropped
+            webView.setFocusable(true);
+            webView.setFocusableInTouchMode(true);
+            webView.requestFocus();
+
+            // Native CORS & custom-header stream proxy for /__proxy?url=... + renderer crash recovery
             webView.setWebViewClient(new BridgeWebViewClient(getBridge()) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -76,12 +112,45 @@ public class MainActivity extends BridgeActivity {
                     }
                     return super.shouldInterceptRequest(view, request);
                 }
+
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    boolean handled = super.onRenderProcessGone(view, detail);
+                    if (!handled && !isFinishing() && !isExiting) {
+                        recreate();
+                        return true;
+                    }
+                    return handled;
+                }
             });
         }
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            WebView webView = getBridge().getWebView();
+            webView.requestFocus();
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (suppressUserLeaveExitOnce) {
+            suppressUserLeaveExitOnce = false;
+            return;
+        }
+        // On Google TV, pressing the remote HOME button immediately stops playback and closes the app cleanly
+        if ("tv".equals(deviceFormFactor) && !isExiting) {
+            exitAppCleanly();
+        }
+    }
+
+    @Override
     public void onDestroy() {
+        NativePlayerPlugin.stopActivePlaybackImmediately();
         if (qrSyncServer != null) qrSyncServer.stop();
         super.onDestroy();
     }
@@ -89,8 +158,63 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && ("tv".equals(deviceFormFactor) || "tablet".equals(deviceFormFactor))) {
-            enableImmersiveFullscreen();
+        if (hasFocus) {
+            if ("tv".equals(deviceFormFactor) || "tablet".equals(deviceFormFactor)) {
+                enableImmersiveFullscreen();
+            }
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().requestFocus();
+            }
+        }
+    }
+
+    private void exitAppCleanly() {
+        if (isExiting) return;
+        isExiting = true;
+        if (exitToast != null) {
+            exitToast.cancel();
+            exitToast = null;
+        }
+        NativePlayerPlugin.stopActivePlaybackImmediately();
+        if (qrSyncServer != null) {
+            qrSyncServer.stop();
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            finishAndRemoveTask();
+        } else {
+            finish();
+        }
+    }
+
+    private void handleBackNavigation() {
+        if (textInputActive) {
+            dispatchJsKey("Escape");
+            lastBackPressMs = 0L;
+            return;
+        }
+        if (overlayOpen) {
+            dispatchJsKey("Escape");
+            lastBackPressMs = 0L;
+            return;
+        }
+
+        long now = SystemClock.elapsedRealtime();
+        if (lastBackPressMs > 0L && (now - lastBackPressMs) <= DOUBLE_BACK_EXIT_WINDOW_MS) {
+            exitAppCleanly();
+            return;
+        }
+
+        lastBackPressMs = now;
+        if (exitToast != null) exitToast.cancel();
+        exitToast = Toast.makeText(this, "Bấm nút Quay lại lần nữa để thoát ứng dụng", Toast.LENGTH_SHORT);
+        exitToast.show();
+
+        // Also notify web layer so a large Google TV OSD toast appears on screen
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('vntv-back-exit-hint'));",
+                null
+            );
         }
     }
 
@@ -154,18 +278,55 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void setOverlayOpen(boolean open) {
             overlayOpen = open;
+            if (open) {
+                lastBackPressMs = 0L;
+            }
+        }
+
+        @JavascriptInterface
+        public void exitApp() {
+            runOnUiThread(() -> exitAppCleanly());
         }
 
         @JavascriptInterface
         public void showSoftKeyboard() {
+            showSoftKeyboardAt(-1f, -1f);
+        }
+
+        @JavascriptInterface
+        public void showSoftKeyboardAt(float cssX, float cssY) {
             runOnUiThread(() -> {
                 if (getBridge() == null || getBridge().getWebView() == null) return;
                 WebView webView = getBridge().getWebView();
+                webView.setFocusable(true);
+                webView.setFocusableInTouchMode(true);
                 webView.requestFocus();
-                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.showSoftInput(webView, InputMethodManager.SHOW_FORCED);
+
+                // Simulate a real tap at the input coordinates so Chromium WebView opens its native InputConnection on Google TV
+                if (cssX >= 0f && cssY >= 0f) {
+                    float density = getResources().getDisplayMetrics().density;
+                    float px = cssX * density;
+                    float py = cssY * density;
+                    long now = SystemClock.uptimeMillis();
+                    MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, px, py, 0);
+                    MotionEvent up = MotionEvent.obtain(now, now + 25, MotionEvent.ACTION_UP, px, py, 0);
+                    webView.dispatchTouchEvent(down);
+                    webView.dispatchTouchEvent(up);
+                    down.recycle();
+                    up.recycle();
                 }
+
+                webView.postDelayed(() -> {
+                    if (isFinishing() || isExiting) return;
+                    webView.requestFocus();
+                    try {
+                        new WindowInsetsControllerCompat(getWindow(), webView).show(WindowInsetsCompat.Type.ime());
+                    } catch (Exception ignored) {}
+                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                }, 90L);
             });
         }
 
@@ -174,6 +335,9 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> {
                 if (getBridge() == null || getBridge().getWebView() == null) return;
                 WebView webView = getBridge().getWebView();
+                try {
+                    new WindowInsetsControllerCompat(getWindow(), webView).hide(WindowInsetsCompat.Type.ime());
+                } catch (Exception ignored) {}
                 InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm != null) {
                     imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
@@ -263,8 +427,16 @@ public class MainActivity extends BridgeActivity {
 
     private void dispatchJsKey(String key) {
         if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().evaluateJavascript(
-                "(function(){var t=document.activeElement||document.body;var ev=new KeyboardEvent('keydown',{key:'" + key + "',bubbles:true,cancelable:true});var ok=t.dispatchEvent(ev);if('" + key + "'==='Enter'&&ok&&t&&t!==document.body&&t.tagName!=='INPUT'&&t.tagName!=='TEXTAREA'&&typeof t.click==='function'){t.click();}})();",
+            WebView webView = getBridge().getWebView();
+            if (!webView.hasFocus()) {
+                webView.requestFocus();
+            }
+            webView.evaluateJavascript(
+                "(function(){var t=document.activeElement&&document.activeElement!==document.body?document.activeElement:document.body;var ev=new KeyboardEvent('keydown',{key:'"
+                    + key
+                    + "',bubbles:true,cancelable:true});var ok=t.dispatchEvent(ev);if('"
+                    + key
+                    + "'==='Enter'&&ok&&t&&t!==document.body&&t.tagName!=='INPUT'&&t.tagName!=='TEXTAREA'&&typeof t.click==='function'){t.click();}})();",
                 null
             );
         }
@@ -272,46 +444,107 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN && getBridge() != null && getBridge().getWebView() != null) {
-            int code = event.getKeyCode();
-
-            // When typing inside a text/PIN input (e.g. Settings modal on Google TV), let digits & IME keys pass natively
-            if (textInputActive && code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
-                return super.dispatchKeyEvent(event);
-            }
-
-            if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
-                dispatchJsKey(String.valueOf(code - KeyEvent.KEYCODE_0));
-                return true;
-            }
-            switch (code) {
-                case KeyEvent.KEYCODE_BACK:
-                    if (overlayOpen && !textInputActive) {
-                        dispatchJsKey("Escape");
-                        return true;
-                    }
-                    break;
-                case KeyEvent.KEYCODE_CHANNEL_UP:
-                    dispatchJsKey("ChannelUp");
-                    return true;
-                case KeyEvent.KEYCODE_CHANNEL_DOWN:
-                    dispatchJsKey("ChannelDown");
-                    return true;
-                case KeyEvent.KEYCODE_LAST_CHANNEL:
-                    dispatchJsKey("l");
-                    return true;
-                case KeyEvent.KEYCODE_MENU:
-                case KeyEvent.KEYCODE_INFO:
-                    dispatchJsKey("ContextMenu");
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    dispatchJsKey("Enter");
-                    return true;
-                default:
-                    break;
-            }
+        if (getBridge() == null || getBridge().getWebView() == null) {
+            return super.dispatchKeyEvent(event);
         }
-        return super.dispatchKeyEvent(event);
+
+        final int action = event.getAction();
+        final int code = event.getKeyCode();
+
+        // Hardware HOME button (if forwarded by launcher/remote) -> close app cleanly on Google TV
+        if (code == KeyEvent.KEYCODE_HOME) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                exitAppCleanly();
+            }
+            return true;
+        }
+
+        // BACK / ESCAPE: handle BOTH ACTION_DOWN and ACTION_UP so Android 13-15 never leaks ACTION_UP
+        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                handleBackNavigation();
+            }
+            return true;
+        }
+
+        // While actively typing in an input box (IME keyboard open), pass D-Pad/Enter/digits natively to IME
+        if (textInputActive) {
+            return super.dispatchKeyEvent(event);
+        }
+
+        // Numeric channel zapping (0-9 and Numpad 0-9)
+        if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                dispatchJsKey(String.valueOf(code - KeyEvent.KEYCODE_0));
+            }
+            return true;
+        }
+        if (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                dispatchJsKey(String.valueOf(code - KeyEvent.KEYCODE_NUMPAD_0));
+            }
+            return true;
+        }
+
+        // Full Google TV D-Pad & Remote Control routing directly to JS (consume both DOWN and UP!)
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowUp");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowDown");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowLeft");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowRight");
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    dispatchJsKey("Enter");
+                }
+                return true;
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_PAGE_UP:
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ChannelUp");
+                return true;
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ChannelDown");
+                return true;
+            case KeyEvent.KEYCODE_LAST_CHANNEL:
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    dispatchJsKey("l");
+                }
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_INFO:
+            case KeyEvent.KEYCODE_SETTINGS:
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    dispatchJsKey("ContextMenu");
+                }
+                return true;
+            case KeyEvent.KEYCODE_GUIDE:
+            case KeyEvent.KEYCODE_TV:
+            case KeyEvent.KEYCODE_BOOKMARK:
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    dispatchJsKey("Guide");
+                }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    dispatchJsKey("MediaPlayPause");
+                }
+                return true;
+            default:
+                return super.dispatchKeyEvent(event);
+        }
     }
 }

@@ -30,7 +30,17 @@ import {
   setAutoSyncOnStartup
 } from './utils/cloudCatalog';
 import { getPreferNativeExoPlayer, setPreferNativeExoPlayer } from './utils/nativePlayer';
-import { sortChannelsByCategory } from './utils/channelSort';
+import {
+  checkAppUpdate,
+  downloadAndInstallApk,
+  getAutoCheckAppUpdate,
+  getUpdateManifestUrl,
+  isNativeAndroidUpdaterSupported,
+  setAutoCheckAppUpdate,
+  type UpdateInfo,
+  type UpdateProgressEvent
+} from './utils/updateChecker';
+import { isAdultChannel, sortChannelsByCategory } from './utils/channelSort';
 import { useTouchGestures } from './hooks/useTouchGestures';
 import { VideoPlayer } from './components/VideoPlayer';
 import { VirtualChannelList, type VirtualChannelListHandle } from './components/VirtualChannelList';
@@ -109,6 +119,10 @@ export function App() {
 
   const [useExoPlayer, setUseExoPlayer] = useState<boolean>(() => getPreferNativeExoPlayer());
   const [autoSyncOnStartup, setAutoSyncOnStartupState] = useState<boolean>(() => getAutoSyncOnStartup());
+  const [autoAppUpdate, setAutoAppUpdateState] = useState<boolean>(() => getAutoCheckAppUpdate());
+  const [appUpdateInfo, setAppUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [appUpdateProgress, setAppUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
   const [startupSyncBanner, setStartupSyncBanner] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [favorites, setFavorites] = useState<string[]>(() => loadJson<string[]>(STORAGE_FAV_KEY, []));
@@ -127,23 +141,25 @@ export function App() {
   const [channelOsd, setChannelOsd] = useState<Channel | null>(null);
   const [slotOsd, setSlotOsd] = useState<{ slot: 1 | 2; title: string } | null>(null);
   const [numberBuffer, setNumberBuffer] = useState<string>('');
+  const [exitHintVisible, setExitHintVisible] = useState<boolean>(false);
 
   const volOsdTimerRef = useRef<number | null>(null);
   const brightOsdTimerRef = useRef<number | null>(null);
   const chOsdTimerRef = useRef<number | null>(null);
   const slotOsdTimerRef = useRef<number | null>(null);
   const numTimerRef = useRef<number | null>(null);
+  const exitHintTimerRef = useRef<number | null>(null);
 
   // Unified single full channel list — pinned favorites at top, built-in channels sorted canonically, user-added custom playlists appended at the END
   const channels = useMemo(() => {
     const favSet = new Set(favorites);
     const visibleBase = sortChannelsByCategory(
-      baseChannels.filter((ch) => !ch.isPrivate || adultUnlocked)
+      baseChannels.filter((ch) => !isAdultChannel(ch) || adultUnlocked)
     );
     const visibleCustom = customPlaylists
       .filter((pl) => !pl.isPrivate || adultUnlocked)
       .flatMap((pl) => pl.channels)
-      .filter((ch) => !ch.isPrivate || adultUnlocked);
+      .filter((ch) => !isAdultChannel(ch) || adultUnlocked);
 
     const pinnedBase = visibleBase.filter((ch) => favSet.has(ch.id));
     const pinnedCustom = visibleCustom.filter((ch) => favSet.has(ch.id));
@@ -160,7 +176,7 @@ export function App() {
   const [primaryChannelId, setPrimaryChannelId] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_LAST_KEY);
-      if (saved && (loadCachedCloudChannels() || catalog.channels).some((c) => c.id === saved && !c.isPrivate)) {
+      if (saved && (loadCachedCloudChannels() || catalog.channels).some((c) => c.id === saved && !isAdultChannel(c))) {
         return saved;
       }
     } catch {}
@@ -188,7 +204,7 @@ export function App() {
   const [secondaryChannelId, setSecondaryChannelId] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_LAST_SECOND_KEY);
-      if (saved && catalog.channels.some((c) => c.id === saved && !c.isPrivate)) return saved;
+      if (saved && catalog.channels.some((c) => c.id === saved && !isAdultChannel(c))) return saved;
     } catch {}
     const vtv1Id = findDefaultVtv1(catalog.channels)?.id ?? '';
     return findSecondaryDefault(catalog.channels, vtv1Id)?.id ?? vtv1Id;
@@ -237,6 +253,20 @@ export function App() {
     window.VNTVNative?.setOverlayOpen?.(playlistModalOpen || leftDrawerOpen || hudVisible);
   }, [playlistModalOpen, leftDrawerOpen, hudVisible]);
 
+  // Listen for native Android TV first Back press -> show crisp OSD prompt for Double-Back exit
+  useEffect(() => {
+    const onExitHint = () => {
+      setExitHintVisible(true);
+      if (exitHintTimerRef.current) window.clearTimeout(exitHintTimerRef.current);
+      exitHintTimerRef.current = window.setTimeout(() => setExitHintVisible(false), 2500);
+    };
+    window.addEventListener('vntv-back-exit-hint', onExitHint);
+    return () => {
+      window.removeEventListener('vntv-back-exit-hint', onExitHint);
+      if (exitHintTimerRef.current) window.clearTimeout(exitHintTimerRef.current);
+    };
+  }, []);
+
   // Automatic background update of the latest channel list from the internet on app startup
   useEffect(() => {
     if (!autoSyncOnStartup) return;
@@ -262,9 +292,9 @@ export function App() {
             } catch {}
           }
 
-          // 2. Fetch & merge latest internet M3U channel playlists
+          // 2. Fetch & merge latest internet M3U channel playlists (including PIN-locked adult sources)
           const urls = catalog.remoteM3uUrls || [catalog.remoteM3uUrl];
-          const res = await fetchAndMergeRemoteM3Us(urls, currentBase);
+          const res = await fetchAndMergeRemoteM3Us(urls, currentBase, catalog.remoteAdultM3uUrls || []);
           if (cancelled) return;
 
           setBaseChannels(res.channels);
@@ -379,7 +409,7 @@ export function App() {
 
   const selectChannelForSlot = useCallback(
     (ch: Channel, slot: 1 | 2, showOsd = false) => {
-      if (ch.isPrivate && !adultUnlocked) {
+      if (isAdultChannel(ch) && !adultUnlocked) {
         setPlaylistModalOpen(true);
         return;
       }
@@ -537,7 +567,7 @@ export function App() {
     setSyncMessage('');
     try {
       const urls = catalog.remoteM3uUrls || [catalog.remoteM3uUrl];
-      const res = await fetchAndMergeRemoteM3Us(urls, baseChannels);
+      const res = await fetchAndMergeRemoteM3Us(urls, baseChannels, catalog.remoteAdultM3uUrls || []);
       setBaseChannels(res.channels);
       saveCachedCloudChannels(res.channels);
       setSyncState('done');
@@ -559,6 +589,60 @@ export function App() {
   const handleToggleAutoSync = useCallback((enabled: boolean) => {
     setAutoSyncOnStartupState(enabled);
     setAutoSyncOnStartup(enabled);
+  }, []);
+
+  const handleToggleAutoAppUpdate = useCallback((enabled: boolean) => {
+    setAutoAppUpdateState(enabled);
+    setAutoCheckAppUpdate(enabled);
+  }, []);
+
+  const startAppUpdateDownload = useCallback(async (info: UpdateInfo) => {
+    if (!info.apkUrl) return;
+    setAppUpdateInfo(info);
+    setUpdateBannerDismissed(false);
+    setAppUpdateProgress({ status: 'downloading', progress: 0 });
+    try {
+      const res = await downloadAndInstallApk(info.apkUrl, (ev) => {
+        setAppUpdateProgress(ev);
+      });
+      if (res.status === 'installing') {
+        setAppUpdateProgress({ status: 'installing', progress: 100 });
+      }
+    } catch (err) {
+      setAppUpdateProgress({
+        status: 'error',
+        progress: 0,
+        message: err instanceof Error ? err.message : 'Lỗi tải bản cập nhật APK'
+      });
+    }
+  }, []);
+
+  // Automatic background app update check + auto download & install on Android devices (Phone / Tablet / Google TV)
+  useEffect(() => {
+    if (!autoAppUpdate || !isNativeAndroidUpdaterSupported()) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const manifestUrl = getUpdateManifestUrl();
+          if (!manifestUrl) return;
+          const info = await checkAppUpdate(manifestUrl);
+          if (cancelled || !info.hasUpdate || !info.apkUrl) return;
+          setAppUpdateInfo(info);
+          setUpdateBannerDismissed(false);
+          await startAppUpdateDownload(info);
+        } catch {
+          // Silent on startup if offline / unreachable
+        }
+      })();
+    }, 2600);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // Run once on app launch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSyncCloudCatalog = useCallback(async (url: string): Promise<number> => {
@@ -612,15 +696,15 @@ export function App() {
   const handleLockAdult = useCallback(() => {
     setAdultUnlocked(false);
     const vtv1 = findDefaultVtv1(baseChannels);
-    if (primaryChannel?.isPrivate && vtv1) {
+    if (primaryChannel && isAdultChannel(primaryChannel) && vtv1) {
       setPrimaryChannelId(vtv1.id);
       setPrimarySourceIndex(0);
     }
-    if (secondaryChannel?.isPrivate && vtv1) {
+    if (secondaryChannel && isAdultChannel(secondaryChannel) && vtv1) {
       setSecondaryChannelId(vtv1.id);
       setSecondarySourceIndex(0);
     }
-  }, [baseChannels, primaryChannel?.isPrivate, secondaryChannel?.isPrivate]);
+  }, [baseChannels, primaryChannel, secondaryChannel]);
 
   const handleToggleUnlockFromModal = useCallback(
     (pin: string): boolean => {
@@ -709,6 +793,13 @@ export function App() {
         return;
       }
 
+      // TV Remote GUIDE / TV button -> toggle Left Channel List Drawer directly
+      if (!inInput && fullscreenTvMode && e.key === 'Guide') {
+        e.preventDefault();
+        setLeftDrawerOpen((v) => !v);
+        return;
+      }
+
       if (e.key === '/' && !inInput) {
         e.preventDefault();
         if (fullscreenTvMode && !leftDrawerOpen) setLeftDrawerOpen(true);
@@ -758,8 +849,10 @@ export function App() {
             commitNumberZap(numberBuffer);
             return;
           }
-          const isHudButton = active?.tagName === 'BUTTON' && active !== document.body;
-          if (!isHudButton) {
+          const isVisibleButton = Boolean(
+            active && active.tagName === 'BUTTON' && active !== document.body && active.offsetParent !== null
+          );
+          if (!isVisibleButton) {
             e.preventDefault();
             setLeftDrawerOpen(true);
             return;
@@ -802,12 +895,36 @@ export function App() {
         return;
       }
 
+      // Search input inside Left Channel Drawer: ArrowDown returns to channel list, Enter opens IME
+      if (inInput && active === searchInputRef.current) {
+        if (e.key === 'ArrowDown' && filteredChannels.length > 0) {
+          e.preventDefault();
+          active.blur();
+          window.VNTVNative?.hideSoftKeyboard?.();
+          virtualListRef.current?.focusIndex(0);
+          return;
+        }
+        if (e.key === 'Enter') {
+          const r = searchInputRef.current.getBoundingClientRect();
+          if (window.VNTVNative?.showSoftKeyboardAt) {
+            window.VNTVNative.showSoftKeyboardAt(r.left + r.width / 2, r.top + r.height / 2);
+          } else {
+            window.VNTVNative?.showSoftKeyboard?.();
+          }
+          return;
+        }
+      }
+
       // 60fps Virtualized D-Pad Up / Down navigation (#7)
       if (!inInput && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         if (filteredChannels.length === 0) return;
         e.preventDefault();
         const curIdx = virtualListRef.current?.getFocusedIndex() ?? -1;
         if (curIdx !== -1) {
+          if (e.key === 'ArrowUp' && curIdx === 0 && searchInputRef.current) {
+            searchInputRef.current.focus();
+            return;
+          }
           const next =
             e.key === 'ArrowDown'
               ? Math.min(filteredChannels.length - 1, curIdx + 1)
@@ -866,7 +983,14 @@ export function App() {
               value={searchQuery}
               onFocus={() => window.VNTVNative?.setTextInputActive?.(true)}
               onBlur={() => window.VNTVNative?.setTextInputActive?.(false)}
-              onClick={() => window.VNTVNative?.showSoftKeyboard?.()}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                if (window.VNTVNative?.showSoftKeyboardAt) {
+                  window.VNTVNative.showSoftKeyboardAt(r.left + r.width / 2, r.top + r.height / 2);
+                } else {
+                  window.VNTVNative?.showSoftKeyboard?.();
+                }
+              }}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={`Tìm trong ${channels.length} kênh...`}
               className="tv-focus w-full h-9 pl-9 pr-8 rounded-xl bg-white/[0.07] border border-white/12 text-sm text-white placeholder:text-slate-400 focus:bg-white/[0.12] focus:border-rose-500/60"
@@ -1161,10 +1285,10 @@ export function App() {
             </button>
           )}
 
-          {/* Left Slide-Over Channel Drawer */}
+          {/* Left Slide-Over Channel Drawer (keep live video background sharp & un-dimmed) */}
           {leftDrawerOpen && (
             <div
-              className="fixed inset-0 z-30 flex bg-black/45 backdrop-blur-[2px]"
+              className="fixed inset-0 z-30 flex bg-transparent"
               onClick={() => setLeftDrawerOpen(false)}
             >
               <div className="h-full" onClick={(e) => e.stopPropagation()}>
@@ -1357,8 +1481,74 @@ export function App() {
         </div>
       )}
 
+      {/* === DOUBLE-BACK EXIT PROMPT OSD (Google TV / Android) === */}
+      {exitHintVisible && (
+        <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-5 py-2.5 rounded-2xl bg-black/90 border border-rose-500/50 backdrop-blur-xl shadow-2xl text-sm font-semibold text-white">
+          Bấm nút <span className="text-rose-400 font-bold">Quay lại (Back)</span> lần nữa để thoát ứng dụng
+        </div>
+      )}
+
+      {/* === AUTO APP UPDATE PROGRESS BANNER (Android Phone / Tablet / Google TV) === */}
+      {appUpdateInfo?.hasUpdate && !updateBannerDismissed && !playlistModalOpen && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92vw] max-w-md px-4 py-3 rounded-2xl bg-[#0e1422]/95 border border-emerald-400/45 backdrop-blur-2xl shadow-2xl space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-emerald-300 flex items-center gap-1.5">
+                {appUpdateProgress?.status === 'downloading' ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <CloudDownload className="w-4 h-4 shrink-0" />
+                )}
+                <span>Phiên bản mới v{appUpdateInfo.latestVersion}</span>
+              </p>
+              <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                {appUpdateProgress?.status === 'downloading'
+                  ? `Đang tự động tải bản cập nhật... ${appUpdateProgress.progress > 0 ? `${appUpdateProgress.progress}%` : ''}`
+                  : appUpdateProgress?.status === 'installing'
+                    ? 'Tải xong! Đang mở trình cài đặt Android...'
+                    : appUpdateProgress?.status === 'permission_required'
+                      ? appUpdateProgress.message ||
+                        'Vui lòng bật quyền "Cài đặt ứng dụng không xác định", app sẽ tự cài khi quay lại.'
+                      : appUpdateProgress?.status === 'error'
+                        ? appUpdateProgress.message || 'Không thể tải bản cập nhật.'
+                        : appUpdateInfo.changelog || 'Đang chuẩn bị cập nhật ứng dụng...'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUpdateBannerDismissed(true)}
+              aria-label="Đóng thông báo cập nhật"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {(appUpdateProgress?.status === 'downloading' || appUpdateProgress?.status === 'installing') && (
+            <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-200"
+                style={{ width: `${Math.max(8, appUpdateProgress.progress || 0)}%` }}
+              />
+            </div>
+          )}
+
+          {appUpdateProgress?.status === 'error' && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => void startAppUpdateDownload(appUpdateInfo)}
+                className="tv-focus px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Thử tải lại
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* === STARTUP INTERNET CHANNEL SYNC TOAST === */}
-      {startupSyncBanner && !playlistModalOpen && (
+      {startupSyncBanner && !playlistModalOpen && !(appUpdateInfo?.hasUpdate && !updateBannerDismissed) && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-4 py-2 rounded-full bg-[#101624]/88 border border-white/15 backdrop-blur-xl shadow-xl flex items-center gap-2 text-xs font-semibold text-slate-100">
           {syncState === 'syncing' ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400 shrink-0" />
@@ -1376,9 +1566,11 @@ export function App() {
         privateUnlocked={adultUnlocked}
         useExoPlayer={useExoPlayer}
         autoSyncOnStartup={autoSyncOnStartup}
+        autoAppUpdate={autoAppUpdate}
         syncState={syncState}
         onToggleExoPlayer={handleToggleExoPlayer}
         onToggleAutoSync={handleToggleAutoSync}
+        onToggleAutoAppUpdate={handleToggleAutoAppUpdate}
         onSyncRemoteNow={handleSyncRemote}
         onClose={() => setPlaylistModalOpen(false)}
         onAddPlaylist={handleAddCustomPlaylist}

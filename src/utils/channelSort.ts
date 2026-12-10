@@ -22,6 +22,27 @@ const CATEGORY_INDEX = new Map<string, number>(CATEGORY_ORDER.map((c, i) => [c, 
 const VI_COLLATOR = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
 
 /**
+ * Detects adult / 18+ channels from title, id, category, tvgId, or URL so they stay strictly hidden
+ * until the user unlocks Private/18+ channels with PIN inside Settings.
+ */
+export function isAdultChannel(
+  ch: Pick<Channel, 'id' | 'title' | 'category' | 'tvgId' | 'isPrivate' | 'sources'>
+): boolean {
+  if (ch.isPrivate) return true;
+  if (ch.category && ch.category.startsWith('🔒')) return true;
+  const hay = [
+    ch.id || '',
+    ch.title || '',
+    ch.category || '',
+    ch.tvgId || '',
+    ...(ch.sources || []).map((s) => s.url || '')
+  ].join(' ');
+  return /adultiptv|mycamtv|iptvxxx|fasterwebtv|\badult\b|18\+|\bxxx\b|\bporn(?:star|hub)?\b|\bsex(?:y)?\b|\bplayboy\b|\bbrazzers\b|\bhustler\b|\bdorcel\b|\bredlight\b|\bpenthouse\b|\berotic\b|\bnsfw\b|\blive\s*cams?\b|\bmilf\b|\bblowjob\b|\bhardcore\b|\bfetish\b|\blesbian\b|\bcuckold\b|\bthreesome\b|\bgangbang\b|\bbig\s*(?:ass|dick|tits)\b|\bhentai\b|\bxvideos\b|\bxnxx\b|người\s*lớn|nguoi\s*lon/i.test(
+    hay
+  );
+}
+
+/**
  * Excludes unwanted event/commentator/CCTV/TV360 prefix channels ("BLV", "Sự kiện", "CCTV", "TV360").
  */
 export function isBlockedChannelTitle(title: string): boolean {
@@ -223,10 +244,18 @@ function getWithinCategoryRank(ch: Channel): number {
 export function sortChannelsByCategory(list: Channel[]): Channel[] {
   const normalized = list
     .filter((ch) => !isBlockedChannelTitle(ch.title))
-    .map((ch) => ({
-      ...ch,
-      category: normalizeChannelCategory(ch.category, ch.title)
-    }));
+    .map((ch) => {
+      const adult = isAdultChannel(ch);
+      return {
+        ...ch,
+        ...(adult ? { isPrivate: true } : {}),
+        category: adult
+          ? ch.category && ch.category.startsWith('🔒')
+            ? ch.category
+            : '🔒 Adult 18+'
+          : normalizeChannelCategory(ch.category, ch.title)
+      };
+    });
 
   normalized.sort((a, b) => {
     const aVtv1 = a.id.toLowerCase() === 'vtv1' || /^vtv\s*1(?:\b|\s|$)/i.test(a.title.trim());

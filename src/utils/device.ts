@@ -8,9 +8,11 @@ declare global {
       getQrSyncUrl?: () => string;
       pollQrSyncItems?: () => string;
       showSoftKeyboard?: () => void;
+      showSoftKeyboardAt?: (cssX: number, cssY: number) => void;
       hideSoftKeyboard?: () => void;
       setTextInputActive?: (active: boolean) => void;
       setOverlayOpen?: (open: boolean) => void;
+      exitApp?: () => void;
     };
   }
 }

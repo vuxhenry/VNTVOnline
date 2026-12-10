@@ -34,6 +34,7 @@ export interface CatalogData {
   generatedAt: string;
   remoteM3uUrl: string;
   remoteM3uUrls?: string[];
+  remoteAdultM3uUrls?: string[];
   epgUrl: string;
   categories: string[];
   channels: Channel[];

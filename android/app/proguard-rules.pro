@@ -8,6 +8,7 @@
     @com.getcapacitor.PluginMethod <methods>;
 }
 -keep class vn.vntvonline.app.NativePlayerPlugin { *; }
+-keep class vn.vntvonline.app.AppUpdaterPlugin { *; }
 -keep class vn.vntvonline.app.QrSyncServer { *; }
 
 # Preserve AndroidX Media3 ExoPlayer classes

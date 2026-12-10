@@ -30,31 +30,31 @@
       "category": "VTV",
       "sources": [
         {
-          "url": "https://freem3u.xyz/api/live/play.m3u8?vid=2",
-          "type": "hls",
-          "label": "S1 · HLS HD"
-        },
-        {
           "url": "https://luuchieu.truyenhinhso.vn/media/live/C90B082632CD4A75F4B3EDB3/index.m3u8",
           "type": "hls",
-          "label": "S2 · TruyềnHìnhSố"
+          "label": "S1 · TruyềnHìnhSố"
         },
         {
           "url": "https://cdnet-cdn-01.onsports.vn/onplus/VTV1_HD/manifest.mpd",
           "type": "dash",
-          "label": "S3 · OnSports DASH"
+          "label": "S2 · OnSports DASH"
         },
         {
           "url": "https://livesct.vtvprime.vn/mean/VTV1_HD/manifest.mpd",
           "type": "dash",
-          "label": "S4 · VTVPrime DASH"
+          "label": "S3 · VTVPrime DASH"
         },
         {
           "url": "https://api.vieon.vn/backend/cm/v5/slug/livetv/detail?platform=web&ui=012021",
           "type": "vieon-api",
-          "label": "S5 · VieON HD",
+          "label": "S4 · VieON HD",
           "apiBody": "livetv_slug=/truyen-hinh-truc-tuyen/vtv1-hd/&platform=web&ui=012021",
           "needsProxy": true
+        },
+        {
+          "url": "https://freem3u.xyz/api/live/play.m3u8?vid=2",
+          "type": "hls",
+          "label": "S5 · HLS HD"
         }
       ]
     },
@@ -3385,14 +3385,15 @@
       "title": "AdultIPTV Anal",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/anal.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 159,
@@ -3400,14 +3401,15 @@
       "title": "AdultIPTV Asian",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/asian.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 160,
@@ -3415,14 +3417,15 @@
       "title": "AdultIPTV Big Ass",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/bigass.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 161,
@@ -3430,14 +3433,15 @@
       "title": "AdultIPTV Big Dick",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/bigdick.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 162,
@@ -3445,14 +3449,15 @@
       "title": "AdultIPTV Big Tits",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/bigtits.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 163,
@@ -3460,14 +3465,15 @@
       "title": "AdultIPTV Blonde",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/blonde.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 164,
@@ -3475,14 +3481,15 @@
       "title": "AdultIPTV Blowjob",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/blowjob.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 165,
@@ -3490,14 +3497,15 @@
       "title": "AdultIPTV Brunette",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/brunette.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 166,
@@ -3505,14 +3513,15 @@
       "title": "AdultIPTV Compilation",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/compilation.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 167,
@@ -3520,14 +3529,15 @@
       "title": "AdultIPTV Cuckold",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/cuckold.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 168,
@@ -3535,14 +3545,15 @@
       "title": "AdultIPTV Fetish",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/fetish.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 169,
@@ -3550,14 +3561,15 @@
       "title": "AdultIPTV Gangbang",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/gangbang.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 170,
@@ -3565,14 +3577,15 @@
       "title": "AdultIPTV Gay",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/gay.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 171,
@@ -3580,14 +3593,15 @@
       "title": "AdultIPTV Hardcore",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/hardcore.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 172,
@@ -3595,14 +3609,15 @@
       "title": "AdultIPTV Interracial",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/interracial.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 173,
@@ -3610,14 +3625,15 @@
       "title": "AdultIPTV Latina",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/latina.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 174,
@@ -3625,14 +3641,15 @@
       "title": "AdultIPTV Lesbian",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/lesbian.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 175,
@@ -3640,14 +3657,15 @@
       "title": "AdultIPTV Live Cams",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/livecams.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 176,
@@ -3655,14 +3673,15 @@
       "title": "AdultIPTV MILF",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/milf.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 177,
@@ -3670,14 +3689,15 @@
       "title": "AdultIPTV Pornstar",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/pornstar.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 178,
@@ -3685,14 +3705,15 @@
       "title": "AdultIPTV POV",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/pov.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 179,
@@ -3700,14 +3721,15 @@
       "title": "AdultIPTV Rough",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/rough.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 180,
@@ -3715,14 +3737,15 @@
       "title": "AdultIPTV Russian",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/russian.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 181,
@@ -3730,14 +3753,15 @@
       "title": "AdultIPTV Teen",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/teen.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 182,
@@ -3745,14 +3769,15 @@
       "title": "AdultIPTV Threesome",
       "tvgId": "",
       "logo": "",
-      "category": "Quốc tế",
+      "category": "🔒 Adult 18+",
       "sources": [
         {
           "url": "https://cdn.adultiptv.net/threesome.m3u8",
           "type": "hls",
           "label": "S1 · HLS HD"
         }
-      ]
+      ],
+      "isPrivate": true
     },
     {
       "number": 183,
@@ -9379,6 +9404,1242 @@
           "label": "S1 · HLS HD"
         }
       ]
+    },
+    {
+      "number": 477,
+      "id": "adult-mycamtvteengirls",
+      "title": "MyCamTV Teen Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/teen.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream0.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 478,
+      "id": "adult-mycamtvmilf",
+      "title": "MyCamTV MILF",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/milf.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream1.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 479,
+      "id": "adult-mycamtvyounggirls",
+      "title": "MyCamTV Young Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/young.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream2.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 480,
+      "id": "adult-mycamtvmature",
+      "title": "MyCamTV Mature",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/bigtits.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream3.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 481,
+      "id": "adult-mycamtvarabgirls",
+      "title": "MyCamTV Arab Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/arab.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream4.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 482,
+      "id": "adult-mycamtvebonygirls",
+      "title": "MyCamTV Ebony Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/ebony.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream5.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 483,
+      "id": "adult-mycamtvasiangirls",
+      "title": "MyCamTV Asian Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/asian.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream6.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 484,
+      "id": "adult-mycamtvbrunettegirls",
+      "title": "MyCamTV Brunette Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/brunette.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream7.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 485,
+      "id": "adult-mycamtvlatinagirls",
+      "title": "MyCamTV Latina Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/latina.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream8.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 486,
+      "id": "adult-mycamtvwhitegirls",
+      "title": "MyCamTV White Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/white.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream9.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 487,
+      "id": "adult-mycamtvblondegirls",
+      "title": "MyCamTV Blonde Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/blonde.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/stream10.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 488,
+      "id": "adult-mycamtvanal",
+      "title": "MyCamTV Anal",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/anal.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        }
+      ]
+    },
+    {
+      "number": 489,
+      "id": "adult-mycamtvbigassgirls",
+      "title": "MyCamTV Big Ass Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/bigass.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        }
+      ]
+    },
+    {
+      "number": 490,
+      "id": "adult-mycamtvgirlssquirt",
+      "title": "MyCamTV Girls Squirt",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/squirt.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        }
+      ]
+    },
+    {
+      "number": 491,
+      "id": "adult-mycamtvbigtitsgirls",
+      "title": "MyCamTV Big Tits Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/bigtits.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        }
+      ]
+    },
+    {
+      "number": 492,
+      "id": "adult-mycamtvskinnygirls",
+      "title": "MyCamTV Skinny Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/skinny.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        }
+      ]
+    },
+    {
+      "number": 493,
+      "id": "adult-mycamtvmediumgirls",
+      "title": "MyCamTV Medium Girls",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/medium.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        }
+      ]
+    },
+    {
+      "number": 494,
+      "id": "adult-mycamtvblowjob",
+      "title": "MyCamTV Blowjob",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://live.mycamtv.com/blowjob.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        }
+      ]
+    },
+    {
+      "number": 495,
+      "id": "adult-xxxlivecams",
+      "title": "XXX Live Cams",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/livecams.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/livecams.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 496,
+      "id": "adult-xxxmilf",
+      "title": "XXX MILF",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/milf.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/milf.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 497,
+      "id": "adult-xxxbigdick",
+      "title": "XXX Big Dick",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/bigdick.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/bigdick.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 498,
+      "id": "adult-xxxbigtits",
+      "title": "XXX Big Tits",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/bigtits.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/bigtits.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 499,
+      "id": "adult-xxxfetish",
+      "title": "XXX Fetish",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/fetish.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/fetish.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 500,
+      "id": "adult-xxxpornstar",
+      "title": "XXX Pornstar",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/pornstar.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/pornstar.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 501,
+      "id": "adult-xxxbigass",
+      "title": "XXX Big Ass",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/bigass.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/bigass.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 502,
+      "id": "adult-xxxinterracial",
+      "title": "XXX Interracial",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/interracial.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/interracial.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 503,
+      "id": "adult-xxxlatina",
+      "title": "XXX Latina",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/latina.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/latina.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 504,
+      "id": "adult-xxxpov",
+      "title": "XXX POV",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/pov.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/pov.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 505,
+      "id": "adult-xxxblowjob",
+      "title": "XXX Blowjob",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/blowjob.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/blowjob.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 506,
+      "id": "adult-xxxteen",
+      "title": "XXX Teen",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/teen.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/teen.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 507,
+      "id": "adult-xxxhardcore",
+      "title": "XXX Hardcore",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/hardcore.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/hardcore.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 508,
+      "id": "adult-xxxcuckold",
+      "title": "XXX Cuckold",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/cuckold.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/cuckold.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 509,
+      "id": "adult-xxxthreesome",
+      "title": "XXX Threesome",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/threesome.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/threesome.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 510,
+      "id": "adult-xxxrussian",
+      "title": "XXX Russian",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/russian.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/russian.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 511,
+      "id": "adult-xxxlesbian",
+      "title": "XXX Lesbian",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/lesbian.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/lesbian.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 512,
+      "id": "adult-xxxrough",
+      "title": "XXX Rough",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/rough.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/rough.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 513,
+      "id": "adult-xxxgangbang",
+      "title": "XXX Gangbang",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/gangbang.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/gangbang.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 514,
+      "id": "adult-xxxanal",
+      "title": "XXX Anal",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/anal.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/anal.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 515,
+      "id": "adult-xxxcompilation",
+      "title": "XXX Compilation",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/compilation.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/compilation.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 516,
+      "id": "adult-xxxbrunette",
+      "title": "XXX Brunette",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/brunette.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/brunette.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 517,
+      "id": "adult-xxxblonde",
+      "title": "XXX Blonde",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/blonde.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/blonde.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 518,
+      "id": "adult-xxxgay",
+      "title": "XXX Gay",
+      "tvgId": "",
+      "logo": "",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://play.iptvxxx.net/gay.m3u8",
+          "type": "hls",
+          "label": "S1 · IPTVMate XXX"
+        },
+        {
+          "url": "https://fasterwebtv.com/gay.m3u8",
+          "type": "hls",
+          "label": "S2 · IPTVMate Adult"
+        }
+      ]
+    },
+    {
+      "number": 519,
+      "id": "adult-adultiptvnetlivecams",
+      "title": "AdultIPTV.net Live Cams",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/livecams.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 520,
+      "id": "adult-adultiptvnetmilf",
+      "title": "AdultIPTV.net MILF",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/milf.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 521,
+      "id": "adult-adultiptvnetbigdick",
+      "title": "AdultIPTV.net Big Dick",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/bigdick.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 522,
+      "id": "adult-adultiptvnetbigtits",
+      "title": "AdultIPTV.net Big Tits",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/bigtits.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 523,
+      "id": "adult-adultiptvnetfetish",
+      "title": "AdultIPTV.net Fetish",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/fetish.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 524,
+      "id": "adult-adultiptvnetpornstar",
+      "title": "AdultIPTV.net Pornstar",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/pornstar.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 525,
+      "id": "adult-adultiptvnetbigass",
+      "title": "AdultIPTV.net Big Ass",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/bigass.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 526,
+      "id": "adult-adultiptvnetinterracial",
+      "title": "AdultIPTV.net Interracial",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/interracial.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 527,
+      "id": "adult-adultiptvnetlatina",
+      "title": "AdultIPTV.net Latina",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/latina.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 528,
+      "id": "adult-adultiptvnetpov",
+      "title": "AdultIPTV.net POV",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/pov.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 529,
+      "id": "adult-adultiptvnetblowjob",
+      "title": "AdultIPTV.net Blowjob",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/blowjob.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 530,
+      "id": "adult-adultiptvnethardcore",
+      "title": "AdultIPTV.net Hardcore",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/hardcore.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 531,
+      "id": "adult-adultiptvnetcuckold",
+      "title": "AdultIPTV.net Cuckold",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/cuckold.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 532,
+      "id": "adult-adultiptvnetthreesome",
+      "title": "AdultIPTV.net Threesome",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/threesome.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 533,
+      "id": "adult-adultiptvnetrussian",
+      "title": "AdultIPTV.net Russian",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/russian.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 534,
+      "id": "adult-adultiptvnetlesbian",
+      "title": "AdultIPTV.net Lesbian",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/lesbian.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 535,
+      "id": "adult-adultiptvnetrough",
+      "title": "AdultIPTV.net Rough",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/rough.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 536,
+      "id": "adult-adultiptvnetgangbang",
+      "title": "AdultIPTV.net Gangbang",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/gangbang.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 537,
+      "id": "adult-adultiptvnetanal",
+      "title": "AdultIPTV.net Anal",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/anal.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 538,
+      "id": "adult-adultiptvnetcompilation",
+      "title": "AdultIPTV.net Compilation",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/compilation.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 539,
+      "id": "adult-adultiptvnetbrunette",
+      "title": "AdultIPTV.net Brunette",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/brunette.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 540,
+      "id": "adult-adultiptvnetblonde",
+      "title": "AdultIPTV.net Blonde",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/blonde.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 541,
+      "id": "adult-adultiptvnetgay",
+      "title": "AdultIPTV.net Gay",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/gay.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
+    },
+    {
+      "number": 542,
+      "id": "adult-adultiptvnetasian",
+      "title": "AdultIPTV.net Asian",
+      "tvgId": "",
+      "logo": "https://files.adultiptv.net/adultiptvnet.jpg",
+      "category": "🔒 Adult 18+",
+      "isPrivate": true,
+      "sources": [
+        {
+          "url": "https://cdn.adultiptv.net/asian.m3u8",
+          "type": "hls",
+          "label": "S1 · AdultIPTV"
+        }
+      ]
     }
+  ],
+  "remoteAdultM3uUrls": [
+    "https://iptvmate.net/files/xxx.m3u",
+    "http://adultiptv.net/chs.m3u",
+    "https://iptvmate.net/files/adult.m3u"
   ]
 }

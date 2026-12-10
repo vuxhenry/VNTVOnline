@@ -21,7 +21,18 @@ import {
   X
 } from 'lucide-react';
 import type { CustomPlaylist } from '../types';
-import { APP_VERSION, checkAppUpdate, getUpdateManifestUrl, saveUpdateManifestUrl, type UpdateInfo } from '../utils/updateChecker';
+import { detectDeviceFormFactor } from '../utils/device';
+import {
+  APP_VERSION,
+  checkAppUpdate,
+  downloadAndInstallApk,
+  getInstalledAppVersion,
+  getUpdateManifestUrl,
+  isNativeAndroidUpdaterSupported,
+  saveUpdateManifestUrl,
+  type UpdateInfo,
+  type UpdateProgressEvent
+} from '../utils/updateChecker';
 import { getSavedCloudCatalogUrl, saveCloudCatalogUrl } from '../utils/cloudCatalog';
 import { isNativeExoPlayerSupported } from '../utils/nativePlayer';
 
@@ -31,9 +42,11 @@ interface CustomPlaylistModalProps {
   privateUnlocked: boolean;
   useExoPlayer: boolean;
   autoSyncOnStartup: boolean;
+  autoAppUpdate: boolean;
   syncState: 'idle' | 'syncing' | 'done' | 'error';
   onToggleExoPlayer: (enabled: boolean) => void;
   onToggleAutoSync: (enabled: boolean) => void;
+  onToggleAutoAppUpdate: (enabled: boolean) => void;
   onSyncRemoteNow: () => Promise<void>;
   onClose: () => void;
   onAddPlaylist: (name: string, url: string, isPrivate: boolean) => Promise<void>;
@@ -47,15 +60,35 @@ interface CustomPlaylistModalProps {
 
 const PIN_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'DEL', '0', 'OK'] as const;
 
+type VirtualKeyboardTarget = 'm3u-name' | 'm3u-url' | 'cloud-url' | 'update-url';
+
+const VK_CHAR_ROWS: string[][] = [
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+  ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+  ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', '/'],
+  ['z', 'x', 'c', 'v', 'b', 'n', 'm', '.', ':', '-']
+];
+
+const VK_SHORTCUT_ROW: string[] = ['https://', 'http://', '.m3u', '.m3u8', '.json', '_', '?', '='];
+
+const VK_LABELS: Record<VirtualKeyboardTarget, string> = {
+  'm3u-name': 'Tên nguồn kênh',
+  'm3u-url': 'Đường dẫn Playlist (.m3u / .m3u8)',
+  'cloud-url': 'URL Cloud Catalog JSON',
+  'update-url': 'URL version.json cập nhật'
+};
+
 export function CustomPlaylistModal({
   open,
   playlists,
   privateUnlocked,
   useExoPlayer,
   autoSyncOnStartup,
+  autoAppUpdate,
   syncState,
   onToggleExoPlayer,
   onToggleAutoSync,
+  onToggleAutoAppUpdate,
   onSyncRemoteNow,
   onClose,
   onAddPlaylist,
@@ -67,7 +100,9 @@ export function CustomPlaylistModal({
   onImportBackup
 }: CustomPlaylistModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
+  const vkPanelRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isTvDevice = detectDeviceFormFactor() === 'tv';
 
   const [tab, setTab] = useState<'m3u' | 'qr' | 'system'>('m3u');
   const [name, setName] = useState('');
@@ -77,6 +112,8 @@ export function CustomPlaylistModal({
   const [newPinInput, setNewPinInput] = useState('');
   const [showChangePin, setShowChangePin] = useState(false);
   const [pinPadTarget, setPinPadTarget] = useState<'unlock' | 'change' | null>(null);
+  const [vkTarget, setVkTarget] = useState<VirtualKeyboardTarget | null>(null);
+  const [vkUpper, setVkUpper] = useState(false);
   const [editingInputId, setEditingInputId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -90,15 +127,22 @@ export function CustomPlaylistModal({
   // Cloud Catalog & In-App Update state
   const [cloudUrl, setCloudUrl] = useState(() => getSavedCloudCatalogUrl());
   const [updateUrl, setUpdateUrl] = useState(() => getUpdateManifestUrl());
+  const [installedVersion, setInstalledVersion] = useState<string>(APP_VERSION);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+
+  useEffect(() => {
+    void getInstalledAppVersion().then((v) => setInstalledVersion(v.versionName));
+  }, []);
 
   const getFocusableElements = useCallback((): HTMLElement[] => {
-    if (!modalRef.current) return [];
-    return Array.from(modalRef.current.querySelectorAll<HTMLElement>('[data-modal-focus="true"]')).filter(
+    const scope = vkTarget && vkPanelRef.current ? vkPanelRef.current : modalRef.current;
+    if (!scope) return [];
+    return Array.from(scope.querySelectorAll<HTMLElement>('[data-modal-focus="true"]')).filter(
       (el) => el.offsetParent !== null && !(el as HTMLButtonElement).disabled
     );
-  }, []);
+  }, [vkTarget]);
 
   const exitInputEdit = useCallback((hideIme = true) => {
     setEditingInputId(null);
@@ -106,17 +150,55 @@ export function CustomPlaylistModal({
     if (hideIme) window.VNTVNative?.hideSoftKeyboard?.();
   }, []);
 
-  const enterInputEdit = useCallback((el: HTMLInputElement) => {
-    const id = el.dataset.inputId || el.name || 'input';
-    setEditingInputId(id);
-    window.VNTVNative?.setTextInputActive?.(true);
-    el.focus();
-    try {
-      const len = el.value.length;
-      el.setSelectionRange(len, len);
-    } catch {}
-    window.VNTVNative?.showSoftKeyboard?.();
+  const triggerNativeKeyboardFor = useCallback((el: HTMLInputElement) => {
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    if (window.VNTVNative?.showSoftKeyboardAt) {
+      window.VNTVNative.showSoftKeyboardAt(cx, cy);
+    } else {
+      window.VNTVNative?.showSoftKeyboard?.();
+    }
   }, []);
+
+  const enterInputEdit = useCallback(
+    (el: HTMLInputElement) => {
+      const id = el.dataset.inputId || el.name || 'input';
+      setVkTarget(null);
+      setEditingInputId(id);
+      window.VNTVNative?.setTextInputActive?.(true);
+      el.focus();
+      try {
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      } catch {}
+      triggerNativeKeyboardFor(el);
+    },
+    [triggerNativeKeyboardFor]
+  );
+
+  const openVirtualKeyboard = useCallback(
+    (target: VirtualKeyboardTarget) => {
+      exitInputEdit(true);
+      setPinPadTarget(null);
+      setVkTarget(target);
+    },
+    [exitInputEdit]
+  );
+
+  const closeVirtualKeyboard = useCallback(
+    (refocusInput = true) => {
+      const prev = vkTarget;
+      setVkTarget(null);
+      if (refocusInput && prev) {
+        window.setTimeout(() => {
+          const el = modalRef.current?.querySelector<HTMLElement>(`[data-input-id="${prev}"]`);
+          el?.focus({ preventScroll: true });
+        }, 30);
+      }
+    },
+    [vkTarget]
+  );
 
   const focusElementSmooth = useCallback((el: HTMLElement | undefined) => {
     if (!el) return;
@@ -189,6 +271,7 @@ export function CustomPlaylistModal({
     if (!open) {
       exitInputEdit(true);
       setPinPadTarget(null);
+      setVkTarget(null);
       return;
     }
     const t = window.setTimeout(() => {
@@ -204,7 +287,19 @@ export function CustomPlaylistModal({
     if (!open) return;
     exitInputEdit(true);
     setPinPadTarget(null);
+    setVkTarget(null);
   }, [tab, open, exitInputEdit]);
+
+  // Auto-focus first key when built-in Virtual Keyboard opens on Google TV
+  useEffect(() => {
+    if (!vkTarget) return;
+    const t = window.setTimeout(() => {
+      const firstKey = vkPanelRef.current?.querySelector<HTMLElement>('[data-vk-default="true"]') ??
+        vkPanelRef.current?.querySelector<HTMLElement>('[data-modal-focus="true"]');
+      focusElementSmooth(firstKey ?? undefined);
+    }, 35);
+    return () => window.clearTimeout(t);
+  }, [vkTarget, focusElementSmooth]);
 
   // Cleanup native textInputActive flag on unmount
   useEffect(() => {
@@ -327,10 +422,14 @@ export function CustomPlaylistModal({
         inputEl && editingInputId && (inputEl.dataset.inputId || inputEl.name || 'input') === editingInputId
       );
 
-      // Escape / Backspace (outside text editing) -> step out of edit/numpad first, then close modal
+      // Escape / Backspace (outside text editing) -> step out of virtual keyboard / edit / numpad first, then close modal
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (vkTarget) {
+          closeVirtualKeyboard(true);
+          return;
+        }
         if (isEditingThisInput) {
           exitInputEdit(true);
           return;
@@ -346,6 +445,10 @@ export function CustomPlaylistModal({
       if (e.key === 'Backspace' && !isEditingThisInput) {
         e.preventDefault();
         e.stopPropagation();
+        if (vkTarget) {
+          closeVirtualKeyboard(true);
+          return;
+        }
         if (pinPadTarget) {
           setPinPadTarget(null);
           return;
@@ -379,30 +482,48 @@ export function CustomPlaylistModal({
 
       // OK / Enter key handling on Google TV / Android TV
       if (e.key === 'Enter') {
-        if (inputEl) {
+        if (inputEl && !vkTarget) {
           e.preventDefault();
           e.stopPropagation();
           const inputId = inputEl.dataset.inputId || '';
 
-          if (!isEditingThisInput) {
-            // First OK press on an input -> enter edit mode & pop up Android TV on-screen keyboard!
-            enterInputEdit(inputEl);
-            if (inputId === 'pin-unlock') {
-              setPinPadTarget('unlock');
-            } else if (inputId === 'pin-change') {
-              setPinPadTarget('change');
+          if (inputId === 'pin-unlock' || inputId === 'pin-change') {
+            if (isTvDevice) {
+              // On Google TV keep D-Pad active so user can immediately tap digits on the inline TV PIN pad
+              exitInputEdit(true);
+              setPinPadTarget(inputId === 'pin-unlock' ? 'unlock' : 'change');
+              window.setTimeout(() => {
+                const firstDigit = modalRef.current?.querySelector<HTMLElement>('[data-pin-digit="1"]');
+                focusElementSmooth(firstDigit ?? undefined);
+              }, 40);
+            } else if (!isEditingThisInput) {
+              enterInputEdit(inputEl);
+              setPinPadTarget(inputId === 'pin-unlock' ? 'unlock' : 'change');
+            } else {
+              exitInputEdit(true);
+              if (inputId === 'pin-unlock') handleUnlock();
+              else handleSaveNewPin();
             }
+            return;
+          }
+
+          if (
+            isTvDevice &&
+            (inputId === 'm3u-name' || inputId === 'm3u-url' || inputId === 'cloud-url' || inputId === 'update-url')
+          ) {
+            // On Google TV open the built-in D-Pad Virtual Keyboard (with option to also pop up Gboard IME)
+            openVirtualKeyboard(inputId);
+            return;
+          }
+
+          if (!isEditingThisInput) {
+            // First OK press on an input -> enter edit mode & pop up Android on-screen keyboard!
+            enterInputEdit(inputEl);
           } else {
             // Second OK press while editing -> confirm value & advance cleanly!
             exitInputEdit(true);
-            if (inputId === 'pin-unlock') {
-              handleUnlock();
-            } else if (inputId === 'pin-change') {
-              handleSaveNewPin();
-            } else {
-              const nextEl = findNextInDirection(inputEl, 'down') ?? findNextInDirection(inputEl, 'right');
-              focusElementSmooth(nextEl);
-            }
+            const nextEl = findNextInDirection(inputEl, 'down') ?? findNextInDirection(inputEl, 'right');
+            focusElementSmooth(nextEl);
           }
           return;
         }
@@ -426,10 +547,14 @@ export function CustomPlaylistModal({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [
     open,
+    isTvDevice,
     editingInputId,
     pinPadTarget,
+    vkTarget,
     exitInputEdit,
     enterInputEdit,
+    openVirtualKeyboard,
+    closeVirtualKeyboard,
     findNextInDirection,
     focusElementSmooth,
     getFocusableElements,
@@ -520,13 +645,36 @@ export function CustomPlaylistModal({
     }
   };
 
+  const handleInstallUpdate = async (info: UpdateInfo) => {
+    if (!info.apkUrl) return;
+    setError('');
+    setNotice('');
+    setUpdateProgress({ status: 'downloading', progress: 0 });
+    try {
+      const res = await downloadAndInstallApk(info.apkUrl, (ev) => {
+        setUpdateProgress(ev);
+      });
+      if (res.status === 'installing') {
+        setUpdateProgress({ status: 'installing', progress: 100 });
+        setNotice(`Đã tải xong v${info.latestVersion} — đang mở trình cài đặt...`);
+      } else if (res.status === 'permission_required') {
+        setNotice('Hãy bật quyền "Cài đặt ứng dụng không xác định" cho VNTVOnline rồi quay lại để tự cài đặt.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Lỗi tải và cài đặt bản cập nhật.';
+      setUpdateProgress({ status: 'error', progress: 0, message: msg });
+      setError(msg);
+    }
+  };
+
   const handleCheckUpdate = async () => {
     exitInputEdit(true);
     setError('');
     setNotice('');
+    setUpdateProgress(null);
     saveUpdateManifestUrl(updateUrl);
     if (!updateUrl.trim()) {
-      setNotice(`Bạn đang dùng VNTVOnline phiên bản mới nhất v${APP_VERSION}.`);
+      setNotice(`Bạn đang dùng VNTVOnline phiên bản mới nhất v${installedVersion}.`);
       return;
     }
     setCheckingUpdate(true);
@@ -535,6 +683,9 @@ export function CustomPlaylistModal({
       setUpdateInfo(info);
       if (!info.hasUpdate) {
         setNotice(`Bạn đang dùng phiên bản mới nhất (v${info.currentVersion}).`);
+      } else if (info.apkUrl && isNativeAndroidUpdaterSupported()) {
+        // Automatically download & install on Android mobile / tablet / TV when a new version is found
+        void handleInstallUpdate(info);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không kiểm tra được bản cập nhật.');
@@ -579,6 +730,7 @@ export function CustomPlaylistModal({
             key={digit}
             type="button"
             data-modal-focus="true"
+            data-pin-digit={digit}
             onClick={() => handlePinPadPress(digit, target)}
             className={`tv-focus h-9 rounded-xl font-bold text-sm flex items-center justify-center cursor-pointer border transition-colors ${
               digit === 'OK'
@@ -601,14 +753,64 @@ export function CustomPlaylistModal({
     </div>
   );
 
+  const getVkValue = (target: VirtualKeyboardTarget): string => {
+    if (target === 'm3u-name') return name;
+    if (target === 'm3u-url') return url;
+    if (target === 'cloud-url') return cloudUrl;
+    return updateUrl;
+  };
+
+  const setVkValue = (target: VirtualKeyboardTarget, next: string) => {
+    if (target === 'm3u-name') setName(next);
+    else if (target === 'm3u-url') setUrl(next);
+    else if (target === 'cloud-url') setCloudUrl(next);
+    else setUpdateUrl(next);
+  };
+
+  const handleVkKey = (key: string) => {
+    if (!vkTarget) return;
+    const cur = getVkValue(vkTarget);
+    if (key === 'SHIFT') {
+      setVkUpper((u) => !u);
+      return;
+    }
+    if (key === 'SPACE') {
+      setVkValue(vkTarget, cur + ' ');
+      return;
+    }
+    if (key === 'DEL') {
+      setVkValue(vkTarget, cur.slice(0, -1));
+      return;
+    }
+    if (key === 'CLEAR') {
+      setVkValue(vkTarget, '');
+      return;
+    }
+    if (key === 'DONE') {
+      closeVirtualKeyboard(true);
+      return;
+    }
+    if (key === 'SYS_IME') {
+      const targetId = vkTarget;
+      setVkTarget(null);
+      window.setTimeout(() => {
+        const el = modalRef.current?.querySelector<HTMLInputElement>(`[data-input-id="${targetId}"]`);
+        if (el) enterInputEdit(el);
+      }, 40);
+      return;
+    }
+    const text = key.length === 1 && /[a-z]/i.test(key) ? (vkUpper ? key.toUpperCase() : key.toLowerCase()) : key;
+    setVkValue(vkTarget, cur + text);
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-transparent p-4"
       onClick={onClose}
     >
       <div
         ref={modalRef}
-        className="w-full max-w-xl rounded-2xl bg-[#111520] border border-white/12 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full max-w-xl rounded-2xl bg-[#111520]/95 border border-white/15 shadow-2xl shadow-black/80 overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -619,7 +821,7 @@ export function CustomPlaylistModal({
             </div>
             <div>
               <h2 className="text-base font-bold text-white">Cấu hình nguồn &amp; Hệ thống</h2>
-              <p className="text-[11px] text-slate-400">VNTVOnline v{APP_VERSION}</p>
+              <p className="text-[11px] text-slate-400">VNTVOnline v{installedVersion}</p>
             </div>
           </div>
           <button
@@ -708,44 +910,66 @@ export function CustomPlaylistModal({
               <form onSubmit={handleSubmit} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Tên nguồn kênh</label>
-                  <input
-                    type="text"
-                    data-modal-focus="true"
-                    data-input-id="m3u-name"
-                    value={name}
-                    onClick={(e) => enterInputEdit(e.currentTarget)}
-                    onBlur={() => {
-                      if (editingInputId === 'm3u-name') exitInputEdit(false);
-                    }}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Ví dụ: Thể thao, Phim, Kênh riêng tư..."
-                    className={`tv-focus w-full h-9 px-3 rounded-xl bg-white/[0.06] border text-sm text-white placeholder:text-slate-500 ${
-                      editingInputId === 'm3u-name'
-                        ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
-                        : 'border-white/10'
-                    }`}
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      data-modal-focus="true"
+                      data-input-id="m3u-name"
+                      value={name}
+                      onClick={(e) => (isTvDevice ? openVirtualKeyboard('m3u-name') : enterInputEdit(e.currentTarget))}
+                      onBlur={() => {
+                        if (editingInputId === 'm3u-name') exitInputEdit(false);
+                      }}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Ví dụ: Thể thao, Phim, Kênh riêng tư..."
+                      className={`tv-focus flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border text-sm text-white placeholder:text-slate-500 ${
+                        editingInputId === 'm3u-name' || vkTarget === 'm3u-name'
+                          ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
+                          : 'border-white/10'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      data-modal-focus="true"
+                      onClick={() => openVirtualKeyboard('m3u-name')}
+                      title="Mở bàn phím ảo nhập liệu"
+                      className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-amber-300 cursor-pointer shrink-0"
+                    >
+                      <Keyboard className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Đường dẫn Playlist (.m3u / .m3u8)</label>
-                  <input
-                    type="url"
-                    data-modal-focus="true"
-                    data-input-id="m3u-url"
-                    value={url}
-                    onClick={(e) => enterInputEdit(e.currentTarget)}
-                    onBlur={() => {
-                      if (editingInputId === 'm3u-url') exitInputEdit(false);
-                    }}
-                    onChange={(e) => setUrl(e.target.value)}
-                    placeholder="https://example.com/playlist.m3u"
-                    className={`tv-focus w-full h-9 px-3 rounded-xl bg-white/[0.06] border text-sm text-white placeholder:text-slate-500 ${
-                      editingInputId === 'm3u-url'
-                        ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
-                        : 'border-white/10'
-                    }`}
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      data-modal-focus="true"
+                      data-input-id="m3u-url"
+                      value={url}
+                      onClick={(e) => (isTvDevice ? openVirtualKeyboard('m3u-url') : enterInputEdit(e.currentTarget))}
+                      onBlur={() => {
+                        if (editingInputId === 'm3u-url') exitInputEdit(false);
+                      }}
+                      onChange={(e) => setUrl(e.target.value)}
+                      placeholder="https://example.com/playlist.m3u"
+                      className={`tv-focus flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border text-sm text-white placeholder:text-slate-500 ${
+                        editingInputId === 'm3u-url' || vkTarget === 'm3u-url'
+                          ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
+                          : 'border-white/10'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      data-modal-focus="true"
+                      onClick={() => openVirtualKeyboard('m3u-url')}
+                      title="Mở bàn phím ảo nhập liệu"
+                      className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-amber-300 cursor-pointer shrink-0"
+                    >
+                      <Keyboard className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -1069,18 +1293,27 @@ export function CustomPlaylistModal({
                     data-modal-focus="true"
                     data-input-id="cloud-url"
                     value={cloudUrl}
-                    onClick={(e) => enterInputEdit(e.currentTarget)}
+                    onClick={(e) => (isTvDevice ? openVirtualKeyboard('cloud-url') : enterInputEdit(e.currentTarget))}
                     onBlur={() => {
                       if (editingInputId === 'cloud-url') exitInputEdit(false);
                     }}
                     onChange={(e) => setCloudUrl(e.target.value)}
                     placeholder="https://raw.githubusercontent.com/.../channels.json"
                     className={`tv-focus flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border text-xs text-white placeholder:text-slate-500 ${
-                      editingInputId === 'cloud-url'
+                      editingInputId === 'cloud-url' || vkTarget === 'cloud-url'
                         ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
                         : 'border-white/10'
                     }`}
                   />
+                  <button
+                    type="button"
+                    data-modal-focus="true"
+                    onClick={() => openVirtualKeyboard('cloud-url')}
+                    title="Mở bàn phím ảo nhập liệu"
+                    className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-amber-300 cursor-pointer shrink-0"
+                  >
+                    <Keyboard className="w-4 h-4" />
+                  </button>
                   <button
                     type="button"
                     data-modal-focus="true"
@@ -1093,13 +1326,25 @@ export function CustomPlaylistModal({
                 </div>
               </div>
 
-              {/* In-App OTA Update Checker */}
+              {/* In-App OTA Update Checker & Auto-Installer */}
               <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
                     <RefreshCw className="w-4 h-4 text-amber-400" />
-                    <span>Kiểm tra cập nhật ứng dụng (Hiện tại: v{APP_VERSION})</span>
+                    <span>Cập nhật ứng dụng tự động (Hiện tại: v{installedVersion})</span>
                   </div>
+                  {isNativeAndroidUpdaterSupported() && (
+                    <button
+                      type="button"
+                      data-modal-focus="true"
+                      onClick={() => onToggleAutoAppUpdate(!autoAppUpdate)}
+                      className={`tv-focus px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+                        autoAppUpdate ? 'bg-emerald-600 text-white' : 'bg-white/10 text-slate-300'
+                      }`}
+                    >
+                      {autoAppUpdate ? 'Tự tải: BẬT' : 'Tự tải: TẮT'}
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <input
@@ -1107,14 +1352,14 @@ export function CustomPlaylistModal({
                     data-modal-focus="true"
                     data-input-id="update-url"
                     value={updateUrl}
-                    onClick={(e) => enterInputEdit(e.currentTarget)}
+                    onClick={(e) => (isTvDevice ? openVirtualKeyboard('update-url') : enterInputEdit(e.currentTarget))}
                     onBlur={() => {
                       if (editingInputId === 'update-url') exitInputEdit(false);
                     }}
                     onChange={(e) => setUpdateUrl(e.target.value)}
                     placeholder="URL version.json (tùy chọn)"
                     className={`tv-focus flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border text-xs text-white placeholder:text-slate-500 ${
-                      editingInputId === 'update-url'
+                      editingInputId === 'update-url' || vkTarget === 'update-url'
                         ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
                         : 'border-white/10'
                     }`}
@@ -1122,8 +1367,17 @@ export function CustomPlaylistModal({
                   <button
                     type="button"
                     data-modal-focus="true"
+                    onClick={() => openVirtualKeyboard('update-url')}
+                    title="Mở bàn phím ảo nhập liệu"
+                    className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-amber-300 cursor-pointer shrink-0"
+                  >
+                    <Keyboard className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    data-modal-focus="true"
                     onClick={handleCheckUpdate}
-                    disabled={checkingUpdate}
+                    disabled={checkingUpdate || updateProgress?.status === 'downloading'}
                     className="tv-focus h-9 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
                     {checkingUpdate ? 'Đang kiểm tra...' : 'Kiểm tra'}
@@ -1131,23 +1385,49 @@ export function CustomPlaylistModal({
                 </div>
 
                 {updateInfo?.hasUpdate && (
-                  <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4" /> Có bản mới v{updateInfo.latestVersion}
-                      </p>
-                      {updateInfo.changelog && <p className="text-[11px] text-slate-300 mt-0.5">{updateInfo.changelog}</p>}
+                  <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" /> Có bản mới v{updateInfo.latestVersion}
+                        </p>
+                        {updateInfo.changelog && (
+                          <p className="text-[11px] text-slate-300 mt-0.5">{updateInfo.changelog}</p>
+                        )}
+                      </div>
+                      {updateInfo.apkUrl && (
+                        <button
+                          type="button"
+                          data-modal-focus="true"
+                          disabled={updateProgress?.status === 'downloading'}
+                          onClick={() => void handleInstallUpdate(updateInfo)}
+                          className="tv-focus px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          {updateProgress?.status === 'downloading'
+                            ? `Đang tải ${updateProgress.progress || 0}%`
+                            : updateProgress?.status === 'installing'
+                              ? 'Đang cài đặt...'
+                              : isNativeAndroidUpdaterSupported()
+                                ? 'Tải & Cài đặt'
+                                : 'Tải APK'}
+                        </button>
+                      )}
                     </div>
-                    {updateInfo.apkUrl && (
-                      <a
-                        href={updateInfo.apkUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        data-modal-focus="true"
-                        className="tv-focus px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0"
-                      >
-                        Tải APK
-                      </a>
+
+                    {(updateProgress?.status === 'downloading' || updateProgress?.status === 'installing') && (
+                      <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-300 transition-all duration-200"
+                          style={{ width: `${Math.max(8, updateProgress.progress || 0)}%` }}
+                        />
+                      </div>
+                    )}
+
+                    {updateProgress?.status === 'permission_required' && (
+                      <p className="text-[11px] text-amber-200">
+                        {updateProgress.message ||
+                          'Hãy cấp quyền "Cài đặt ứng dụng không xác định" rồi quay lại để tự cài đặt.'}
+                      </p>
                     )}
                   </div>
                 )}
@@ -1156,14 +1436,129 @@ export function CustomPlaylistModal({
           )}
         </div>
 
+        {/* Built-in Google TV On-Screen Virtual Keyboard (QWERTY + URL shortcuts + System IME switch) */}
+        {vkTarget && (
+          <div
+            ref={vkPanelRef}
+            className="shrink-0 px-3.5 py-3 border-t border-amber-400/30 bg-[#0b0f19] space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                  Bàn phím ảo · {VK_LABELS[vkTarget]}
+                </p>
+                <div className="mt-1 px-2.5 py-1.5 rounded-lg bg-white/[0.07] border border-white/15 text-xs font-mono text-white truncate">
+                  {getVkValue(vkTarget) || <span className="text-slate-500">Chưa có nội dung...</span>}
+                  <span className="inline-block w-1.5 h-3.5 bg-amber-400 ml-0.5 align-middle animate-pulse" />
+                </div>
+              </div>
+              <button
+                type="button"
+                data-modal-focus="true"
+                onClick={() => handleVkKey('SYS_IME')}
+                className="tv-focus px-2.5 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+              >
+                Bàn phím TV
+              </button>
+              <button
+                type="button"
+                data-modal-focus="true"
+                onClick={() => handleVkKey('DONE')}
+                className="tv-focus px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer shrink-0"
+              >
+                Xong
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {VK_CHAR_ROWS.map((row, rowIdx) => (
+                <div key={rowIdx} className="grid grid-cols-10 gap-1">
+                  {row.map((ch, colIdx) => {
+                    const display = ch.length === 1 && /[a-z]/i.test(ch) ? (vkUpper ? ch.toUpperCase() : ch) : ch;
+                    return (
+                      <button
+                        key={ch}
+                        type="button"
+                        data-modal-focus="true"
+                        data-vk-default={rowIdx === 1 && colIdx === 0 ? 'true' : undefined}
+                        onClick={() => handleVkKey(ch)}
+                        className="tv-focus h-8 rounded-lg bg-white/[0.08] hover:bg-white/[0.2] border border-white/12 text-xs font-bold text-white cursor-pointer flex items-center justify-center"
+                      >
+                        {display}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+
+              <div className="grid grid-cols-8 gap-1">
+                {VK_SHORTCUT_ROW.map((token) => (
+                  <button
+                    key={token}
+                    type="button"
+                    data-modal-focus="true"
+                    onClick={() => handleVkKey(token)}
+                    className="tv-focus h-7 rounded-lg bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/25 text-[11px] font-semibold text-sky-200 cursor-pointer flex items-center justify-center truncate px-1"
+                  >
+                    {token}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  data-modal-focus="true"
+                  onClick={() => handleVkKey('SHIFT')}
+                  className={`tv-focus h-8 rounded-lg border text-xs font-bold cursor-pointer ${
+                    vkUpper
+                      ? 'bg-amber-500/30 border-amber-400/50 text-amber-200'
+                      : 'bg-white/[0.08] border-white/12 text-slate-200 hover:bg-white/[0.18]'
+                  }`}
+                >
+                  {vkUpper ? 'CHỮ HOA' : 'chữ thường'}
+                </button>
+                <button
+                  type="button"
+                  data-modal-focus="true"
+                  onClick={() => handleVkKey('SPACE')}
+                  className="tv-focus h-8 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/12 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Dấu cách
+                </button>
+                <button
+                  type="button"
+                  data-modal-focus="true"
+                  onClick={() => handleVkKey('DEL')}
+                  className="tv-focus h-8 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 border border-rose-400/35 text-xs font-bold text-rose-200 cursor-pointer flex items-center justify-center gap-1"
+                >
+                  <Delete className="w-3.5 h-3.5" /> Xóa
+                </button>
+                <button
+                  type="button"
+                  data-modal-focus="true"
+                  onClick={() => handleVkKey('CLEAR')}
+                  className="tv-focus h-8 rounded-lg bg-white/[0.08] hover:bg-rose-600/35 border border-white/12 text-xs font-semibold text-slate-200 cursor-pointer"
+                >
+                  Xóa hết
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* TV Remote Navigation Guide Footer */}
         <div className="shrink-0 px-5 py-2.5 border-t border-white/[0.08] bg-black/30 flex items-center justify-between text-[11px] text-slate-400">
-          {editingInputId ? (
+          {vkTarget ? (
+            <span className="text-amber-300 font-medium">
+              Bàn phím ảo · ↑↓←→ Chọn phím · OK Nhập · Back Đóng bàn phím
+            </span>
+          ) : editingInputId ? (
             <span className="text-emerald-300 font-medium">
               Đang nhập liệu · Bấm OK xác nhận · ↑↓ chuyển ô · Back thoát nhập
             </span>
           ) : (
-            <span>↑↓←→ Di chuyển · OK Chọn / Bật bàn phím nhập · Back Đóng</span>
+            <span>↑↓←→ Di chuyển · OK Chọn / Bật bàn phím ảo · Back Đóng</span>
           )}
         </div>
       </div>

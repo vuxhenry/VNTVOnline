@@ -423,7 +423,14 @@ export function VideoPlayer({
   const tryFallbackOrFail = useCallback(
     (reason: string, allowProxyRetry = false) => {
       if (!channel) return;
-      if (allowProxyRetry && !forceProxy && activeSource && !activeSource.needsProxy && activeSource.type !== 'audio') {
+      if (
+        allowProxyRetry &&
+        !nativeActiveRef.current &&
+        !forceProxy &&
+        activeSource &&
+        !activeSource.needsProxy &&
+        activeSource.type !== 'audio'
+      ) {
         setStatusNote('Đang chuyển qua bộ đệm tương thích CORS...');
         setForceProxy(true);
         return;
@@ -460,7 +467,7 @@ export function VideoPlayer({
 
       setErrorMsg('');
       setStatus(activeSource.type === 'vieon-api' ? 'resolving' : 'loading');
-      if (!fillScreen) revealHud();
+      revealHud(fillScreen ? 4000 : 4500, false);
 
       const clearWatchdog = () => {
         if (loadTimerRef.current) {
@@ -471,9 +478,12 @@ export function VideoPlayer({
 
       loadTimerRef.current = window.setTimeout(() => {
         if (!cancelled) {
-          tryFallbackOrFail('Hết thời gian kết nối tới máy chủ phát.', true);
+          if (nativeActiveRef.current && (!channel || sourceIndex + 1 >= channel.sources.length)) {
+            void stopNativePlayer();
+          }
+          tryFallbackOrFail('Hết thời gian kết nối tới máy chủ phát.', !nativeActiveRef.current);
         }
-      }, 13000);
+      }, 20000);
 
       try {
         const resolved = await resolveStreamSource(activeSource, abortCtrl.signal);
@@ -499,7 +509,10 @@ export function VideoPlayer({
                   setStatus('loading');
                 } else if (ev.state === 'error') {
                   clearWatchdog();
-                  void stopNativePlayer();
+                  // Only stop NativePlayer when all sources are exhausted; otherwise let the next source's play() replace it atomically
+                  if (!channel || sourceIndex + 1 >= channel.sources.length) {
+                    void stopNativePlayer();
+                  }
                   tryFallbackOrFail(ev.message || 'Lỗi ExoPlayer native', false);
                 }
               });
@@ -669,16 +682,23 @@ export function VideoPlayer({
 
             const hls = new Hls({
               enableWorker: true,
-              lowLatencyMode: true,
-              backBufferLength: 24,
-              maxBufferLength: 18,
-              manifestLoadingTimeOut: 9000,
-              manifestLoadingMaxRetry: 1,
-              levelLoadingTimeOut: 9000,
-              fragLoadingTimeOut: 11000,
+              lowLatencyMode: false,
+              backBufferLength: 30,
+              maxBufferLength: 24,
+              maxMaxBufferLength: 45,
+              liveSyncDurationCount: 3,
+              liveMaxLatencyDurationCount: 10,
+              manifestLoadingTimeOut: 12000,
+              manifestLoadingMaxRetry: 2,
+              levelLoadingTimeOut: 12000,
+              levelLoadingMaxRetry: 2,
+              fragLoadingTimeOut: 18000,
+              fragLoadingMaxRetry: 3,
               ...(useProxy ? { loader: ProxiedLoader } : {})
             });
             hlsRef.current = hls;
+
+            let mediaRecoveryAttempts = 0;
 
             hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
               if (cancelled) return;
@@ -698,9 +718,17 @@ export function VideoPlayer({
               void attemptAutoPlay();
             });
 
+            hls.on(Hls.Events.FRAG_BUFFERED, () => {
+              if (cancelled) return;
+              if (video.paused && video.readyState >= 2) {
+                void attemptAutoPlay();
+              }
+            });
+
             hls.on(Hls.Events.ERROR, (_event, data) => {
               if (!data.fatal || cancelled) return;
-              if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveryAttempts < 2) {
+                mediaRecoveryAttempts += 1;
                 hls.recoverMediaError();
               } else {
                 clearWatchdog();
@@ -908,7 +936,7 @@ export function VideoPlayer({
     } catch {}
   }, []);
 
-  // Global F / M shortcuts
+  // Global F / M / MediaPlayPause shortcuts
   useEffect(() => {
     if (dualMode && !isSelectedSlot) return;
     const onKey = (e: KeyboardEvent) => {
@@ -920,11 +948,21 @@ export function VideoPlayer({
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         toggleMute();
+      } else if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === 'MediaPause') {
+        e.preventDefault();
+        togglePlay();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dualMode, isSelectedSlot, toggleFullscreen, toggleMute]);
+  }, [dualMode, isSelectedSlot, toggleFullscreen, toggleMute, togglePlay]);
+
+  // Ensure toolbar/error controls are immediately navigable via Google TV remote when an error occurs
+  useEffect(() => {
+    if (status === 'error' && (!dualMode || isSelectedSlot)) {
+      revealHud(15000, true);
+    }
+  }, [status, dualMode, isSelectedSlot, revealHud]);
 
   const activeQualityLabel =
     selectedQuality === 'auto'
@@ -965,8 +1003,13 @@ export function VideoPlayer({
         autoPlay
         poster={TRANSPARENT_POSTER}
         onPlaying={() => {
+          if (loadTimerRef.current) {
+            window.clearTimeout(loadTimerRef.current);
+            loadTimerRef.current = null;
+          }
           setIsPlaying(true);
           setStatus('playing');
+          setStatusNote('');
         }}
         onPause={() => setIsPlaying(false)}
         onDoubleClick={toggleFullscreen}
