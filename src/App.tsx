@@ -201,6 +201,7 @@ export function App() {
     }
   });
   const [pipCorner, setPipCorner] = useState<PipCorner>('br');
+  const [dualSwapped, setDualSwapped] = useState<boolean>(false);
   const [secondaryChannelId, setSecondaryChannelId] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_LAST_SECOND_KEY);
@@ -438,7 +439,8 @@ export function App() {
 
   const handleSelectChannelFromList = useCallback(
     (ch: Channel) => {
-      selectChannelForSlot(ch, dualMode ? activeSlot : 1, fullscreenTvMode);
+      // Bottom toolbar already displays selected channel title/EPG; avoid redundant overlapping OSD toast
+      selectChannelForSlot(ch, dualMode ? activeSlot : 1, false);
       if (fullscreenTvMode) {
         setLeftDrawerOpen(false);
       }
@@ -513,6 +515,7 @@ export function App() {
         setPrimarySourceIndex(secondarySourceIndex);
       }
       setDualMode(false);
+      setDualSwapped(false);
       setActiveSlot(1);
       setAudioSlot(1);
       setHudVisible(false);
@@ -526,6 +529,7 @@ export function App() {
       const next = !prev;
       setHudVisible(false);
       if (next) {
+        setDualSwapped(false);
         setActiveSlot(2);
         setAudioSlot(2);
         if (!secondaryChannelId || secondaryChannelId === primaryChannelId) {
@@ -536,13 +540,19 @@ export function App() {
           }
         }
       } else {
+        // Keep whichever channel was currently on the Main screen when returning to single-channel mode
+        if (dualSwapped && secondaryChannel) {
+          setPrimaryChannelId(secondaryChannel.id);
+          setPrimarySourceIndex(secondarySourceIndex);
+        }
+        setDualSwapped(false);
         setActiveSlot(1);
         setAudioSlot(1);
         setSlotOsd(null);
       }
       return next;
     });
-  }, [channels, primaryChannelId, secondaryChannelId]);
+  }, [channels, primaryChannelId, secondaryChannelId, dualSwapped, secondaryChannel, secondarySourceIndex]);
 
   const toggleDualLayout = useCallback(() => {
     setDualLayout((prev) => (prev === 'split' ? 'pip' : 'split'));
@@ -553,13 +563,16 @@ export function App() {
     setPipCorner((prev) => order[(order.indexOf(prev) + 1) % order.length]);
   }, []);
 
+  // Zero-reload visual swap: keeps both live VideoPlayer instances & decoders mounted so swapping never hangs or rebuffers!
   const swapDualChannels = useCallback(() => {
-    setPrimaryChannelId(secondaryChannelId);
-    setSecondaryChannelId(primaryChannelId);
-    setPrimarySourceIndex(secondarySourceIndex);
-    setSecondarySourceIndex(primarySourceIndex);
-    setAudioSlot((prev) => (prev === 1 ? 2 : 1));
-  }, [primaryChannelId, secondaryChannelId, primarySourceIndex, secondarySourceIndex]);
+    setDualSwapped((prev) => {
+      const nextSwapped = !prev;
+      const promotedSlot: 1 | 2 = nextSwapped ? 2 : 1;
+      setActiveSlot(promotedSlot);
+      setAudioSlot(promotedSlot);
+      return nextSwapped;
+    });
+  }, []);
 
   const handleSyncRemote = useCallback(async () => {
     if (syncState === 'syncing') return;
@@ -904,13 +917,8 @@ export function App() {
           virtualListRef.current?.focusIndex(0);
           return;
         }
-        if (e.key === 'Enter') {
-          const r = searchInputRef.current.getBoundingClientRect();
-          if (window.VNTVNative?.showSoftKeyboardAt) {
-            window.VNTVNative.showSoftKeyboardAt(r.left + r.width / 2, r.top + r.height / 2);
-          } else {
-            window.VNTVNative?.showSoftKeyboard?.();
-          }
+        if (e.key === 'Enter' && device === 'tv') {
+          window.VNTVNative?.showSoftKeyboard?.();
           return;
         }
       }
@@ -983,14 +991,6 @@ export function App() {
               value={searchQuery}
               onFocus={() => window.VNTVNative?.setTextInputActive?.(true)}
               onBlur={() => window.VNTVNative?.setTextInputActive?.(false)}
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                if (window.VNTVNative?.showSoftKeyboardAt) {
-                  window.VNTVNative.showSoftKeyboardAt(r.left + r.width / 2, r.top + r.height / 2);
-                } else {
-                  window.VNTVNative?.showSoftKeyboard?.();
-                }
-              }}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={`Tìm trong ${channels.length} kênh...`}
               className="tv-focus w-full h-9 pl-9 pr-8 rounded-xl bg-white/[0.07] border border-white/12 text-sm text-white placeholder:text-slate-400 focus:bg-white/[0.12] focus:border-rose-500/60"
@@ -1037,18 +1037,18 @@ export function App() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setActiveSlot(1)}
+                onClick={() => setActiveSlot(dualSwapped ? 2 : 1)}
                 className={`tv-focus px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                  activeSlot === 1 ? 'bg-rose-600 text-white' : 'bg-white/10 text-slate-300'
+                  activeSlot === (dualSwapped ? 2 : 1) ? 'bg-rose-600 text-white' : 'bg-white/10 text-slate-300'
                 }`}
               >
                 Màn 1
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSlot(2)}
+                onClick={() => setActiveSlot(dualSwapped ? 1 : 2)}
                 className={`tv-focus px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                  activeSlot === 2 ? 'bg-rose-600 text-white' : 'bg-white/10 text-slate-300'
+                  activeSlot === (dualSwapped ? 1 : 2) ? 'bg-rose-600 text-white' : 'bg-white/10 text-slate-300'
                 }`}
               >
                 Màn 2
@@ -1085,44 +1085,77 @@ export function App() {
     const primaryEpg = getChannelEpg(epgStore, primaryChannel, nowMs);
     const secondaryEpg = getChannelEpg(epgStore, secondaryChannel, nowMs);
 
-    if (dualMode && dualLayout === 'pip') {
-      // PiP Layout (#5): Screen 1 fills 100%, Screen 2 floats neatly in a movable corner!
-      return (
-        <div className={`relative w-full ${fillScreen ? 'h-full bg-black' : 'aspect-video'}`}>
-          <VideoPlayer
-            channel={primaryChannel}
-            epg={primaryEpg}
-            sourceIndex={primarySourceIndex}
-            isFavorite={Boolean(primaryChannel && favorites.includes(primaryChannel.id))}
-            onSelectSource={setPrimarySourceIndex}
-            onPrevChannel={() => stepChannelForSlot(1, -1, true)}
-            onNextChannel={() => stepChannelForSlot(1, 1, true)}
-            onLastChannel={previousChannelId ? handleLastChannelToggle : undefined}
-            onToggleFavorite={toggleFavorite}
-            volume={volume}
-            onVolumeChange={setVolume}
-            fillScreen={fillScreen}
-            hudCommand={activeSlot === 1 ? hudCommand : null}
-            onHudVisibilityChange={activeSlot === 1 ? setHudVisible : undefined}
-            blockToolbarKeys={leftDrawerOpen || playlistModalOpen}
-            onOpenChannelList={fillScreen ? () => setLeftDrawerOpen(true) : undefined}
-            onOpenSettings={fillScreen ? () => setPlaylistModalOpen(true) : undefined}
-            onToggleDualMode={fillScreen ? toggleDualMode : undefined}
-            dualMode
-            dualLayout="pip"
-            onToggleDualLayout={toggleDualLayout}
-            slotLabel="Màn hình 1"
-            isSelectedSlot={activeSlot === 1}
-            externalMuted={audioSlot !== 1}
-            onSelectSlot={() => selectDualSlot(1, false)}
-            onAudioFocus={() => setAudioSlot(1)}
-            onSwapSlot={swapDualChannels}
-            onCloseSlot={() => closeDualSlot(1)}
-          />
+    if (dualMode) {
+      // Unified Dual-Screen stage (PiP & Split 50/50 share the same DOM tree so swapping screens or toggling 50/50 <-> PiP NEVER reloads or hangs streams!)
+      const isPip = dualLayout === 'pip';
+      const slot1IsMain = !dualSwapped;
+      const slot2IsMain = dualSwapped;
+      const pipBoxClass = `absolute ${PIP_CORNER_CLASSES[pipCorner]} z-20 w-[42%] sm:w-[34%] max-w-[420px] aspect-video transition-all duration-200`;
 
-          {/* Floating Corner Secondary Screen */}
+      return (
+        <div
+          className={
+            isPip
+              ? `relative w-full ${fillScreen ? 'h-full bg-black' : 'aspect-video'}`
+              : `w-full ${
+                  fillScreen ? 'h-full grid grid-cols-1 md:grid-cols-2 gap-1 bg-black' : 'grid grid-cols-1 md:grid-cols-2 gap-3'
+                }`
+          }
+        >
           <div
-            className={`absolute ${PIP_CORNER_CLASSES[pipCorner]} z-20 w-[42%] sm:w-[34%] max-w-[420px] aspect-video transition-all duration-200`}
+            key="dual-slot-1"
+            className={
+              isPip
+                ? slot1IsMain
+                  ? 'absolute inset-0 z-10'
+                  : pipBoxClass
+                : `${slot1IsMain ? 'order-1' : 'order-2'} min-w-0 min-h-0 ${fillScreen ? 'h-full' : ''}`
+            }
+          >
+            <VideoPlayer
+              channel={primaryChannel}
+              epg={primaryEpg}
+              sourceIndex={primarySourceIndex}
+              isFavorite={Boolean(primaryChannel && favorites.includes(primaryChannel.id))}
+              onSelectSource={setPrimarySourceIndex}
+              onPrevChannel={() => stepChannelForSlot(1, -1, true)}
+              onNextChannel={() => stepChannelForSlot(1, 1, true)}
+              onLastChannel={slot1IsMain && previousChannelId ? handleLastChannelToggle : undefined}
+              onToggleFavorite={toggleFavorite}
+              volume={volume}
+              onVolumeChange={setVolume}
+              fillScreen={isPip ? true : fillScreen}
+              hudCommand={activeSlot === 1 ? hudCommand : null}
+              onHudVisibilityChange={activeSlot === 1 ? setHudVisible : undefined}
+              blockToolbarKeys={leftDrawerOpen || playlistModalOpen}
+              onOpenChannelList={fillScreen ? () => setLeftDrawerOpen(true) : undefined}
+              onOpenSettings={isPip && slot1IsMain && fillScreen ? () => setPlaylistModalOpen(true) : undefined}
+              onToggleDualMode={isPip && slot1IsMain && fillScreen ? toggleDualMode : undefined}
+              compact={!isPip || !slot1IsMain}
+              isPipOverlay={isPip && !slot1IsMain}
+              dualMode
+              dualLayout={dualLayout}
+              onToggleDualLayout={toggleDualLayout}
+              onCyclePipCorner={isPip && !slot1IsMain ? cyclePipCorner : undefined}
+              slotLabel={slot1IsMain ? 'Màn hình 1' : isPip ? 'Màn 2' : 'Màn hình 2'}
+              isSelectedSlot={activeSlot === 1}
+              externalMuted={audioSlot !== 1}
+              onSelectSlot={() => selectDualSlot(1, false)}
+              onAudioFocus={() => setAudioSlot(1)}
+              onSwapSlot={swapDualChannels}
+              onCloseSlot={() => closeDualSlot(1)}
+            />
+          </div>
+
+          <div
+            key="dual-slot-2"
+            className={
+              isPip
+                ? slot2IsMain
+                  ? 'absolute inset-0 z-10'
+                  : pipBoxClass
+                : `${slot2IsMain ? 'order-1' : 'order-2'} min-w-0 min-h-0 ${fillScreen ? 'h-full' : ''}`
+            }
           >
             <VideoPlayer
               channel={secondaryChannel}
@@ -1132,21 +1165,24 @@ export function App() {
               onSelectSource={setSecondarySourceIndex}
               onPrevChannel={() => stepChannelForSlot(2, -1, true)}
               onNextChannel={() => stepChannelForSlot(2, 1, true)}
+              onLastChannel={slot2IsMain && previousChannelId ? handleLastChannelToggle : undefined}
               onToggleFavorite={toggleFavorite}
               volume={volume}
               onVolumeChange={setVolume}
-              fillScreen
+              fillScreen={isPip ? true : fillScreen}
               hudCommand={activeSlot === 2 ? hudCommand : null}
               onHudVisibilityChange={activeSlot === 2 ? setHudVisible : undefined}
               blockToolbarKeys={leftDrawerOpen || playlistModalOpen}
               onOpenChannelList={fillScreen ? () => setLeftDrawerOpen(true) : undefined}
-              compact
-              isPipOverlay
+              onOpenSettings={isPip && slot2IsMain && fillScreen ? () => setPlaylistModalOpen(true) : undefined}
+              onToggleDualMode={isPip && slot2IsMain && fillScreen ? toggleDualMode : undefined}
+              compact={!isPip || !slot2IsMain}
+              isPipOverlay={isPip && !slot2IsMain}
               dualMode
-              dualLayout="pip"
+              dualLayout={dualLayout}
               onToggleDualLayout={toggleDualLayout}
-              onCyclePipCorner={cyclePipCorner}
-              slotLabel="Màn 2"
+              onCyclePipCorner={isPip && !slot2IsMain ? cyclePipCorner : undefined}
+              slotLabel={slot2IsMain ? 'Màn hình 1' : isPip ? 'Màn 2' : 'Màn hình 2'}
               isSelectedSlot={activeSlot === 2}
               externalMuted={audioSlot !== 2}
               onSelectSlot={() => selectDualSlot(2, false)}
@@ -1155,74 +1191,6 @@ export function App() {
               onCloseSlot={() => closeDualSlot(2)}
             />
           </div>
-        </div>
-      );
-    }
-
-    if (dualMode) {
-      // Split 50/50 Layout
-      return (
-        <div
-          className={`w-full ${
-            fillScreen ? 'h-full grid grid-cols-1 md:grid-cols-2 gap-1 bg-black' : 'grid grid-cols-1 md:grid-cols-2 gap-3'
-          }`}
-        >
-          <VideoPlayer
-            channel={primaryChannel}
-            epg={primaryEpg}
-            sourceIndex={primarySourceIndex}
-            isFavorite={Boolean(primaryChannel && favorites.includes(primaryChannel.id))}
-            onSelectSource={setPrimarySourceIndex}
-            onPrevChannel={() => stepChannelForSlot(1, -1, true)}
-            onNextChannel={() => stepChannelForSlot(1, 1, true)}
-            onToggleFavorite={toggleFavorite}
-            volume={volume}
-            onVolumeChange={setVolume}
-            fillScreen={fillScreen}
-            hudCommand={activeSlot === 1 ? hudCommand : null}
-            onHudVisibilityChange={activeSlot === 1 ? setHudVisible : undefined}
-            blockToolbarKeys={leftDrawerOpen || playlistModalOpen}
-            onOpenChannelList={fillScreen ? () => setLeftDrawerOpen(true) : undefined}
-            dualMode
-            dualLayout="split"
-            onToggleDualLayout={toggleDualLayout}
-            compact
-            slotLabel="Màn hình 1"
-            isSelectedSlot={activeSlot === 1}
-            externalMuted={audioSlot !== 1}
-            onSelectSlot={() => selectDualSlot(1, false)}
-            onAudioFocus={() => setAudioSlot(1)}
-            onSwapSlot={swapDualChannels}
-            onCloseSlot={() => closeDualSlot(1)}
-          />
-          <VideoPlayer
-            channel={secondaryChannel}
-            epg={secondaryEpg}
-            sourceIndex={secondarySourceIndex}
-            isFavorite={Boolean(secondaryChannel && favorites.includes(secondaryChannel.id))}
-            onSelectSource={setSecondarySourceIndex}
-            onPrevChannel={() => stepChannelForSlot(2, -1, true)}
-            onNextChannel={() => stepChannelForSlot(2, 1, true)}
-            onToggleFavorite={toggleFavorite}
-            volume={volume}
-            onVolumeChange={setVolume}
-            fillScreen={fillScreen}
-            hudCommand={activeSlot === 2 ? hudCommand : null}
-            onHudVisibilityChange={activeSlot === 2 ? setHudVisible : undefined}
-            blockToolbarKeys={leftDrawerOpen || playlistModalOpen}
-            onOpenChannelList={fillScreen ? () => setLeftDrawerOpen(true) : undefined}
-            dualMode
-            dualLayout="split"
-            onToggleDualLayout={toggleDualLayout}
-            compact
-            slotLabel="Màn hình 2"
-            isSelectedSlot={activeSlot === 2}
-            externalMuted={audioSlot !== 2}
-            onSelectSlot={() => selectDualSlot(2, false)}
-            onAudioFocus={() => setAudioSlot(2)}
-            onSwapSlot={swapDualChannels}
-            onCloseSlot={() => closeDualSlot(2)}
-          />
         </div>
       );
     }
@@ -1466,8 +1434,8 @@ export function App() {
         </div>
       )}
 
-      {/* === CHANNEL ZAP OSD TOAST (↑ / ↓ with Live EPG, centered at bottom) === */}
-      {channelOsd && (
+      {/* === CHANNEL ZAP OSD TOAST (TV CH+/CH-/Numeric zap only — never overlaps visible bottom toolbar or mobile fullscreen) === */}
+      {channelOsd && !hudVisible && device !== 'phone' && device !== 'tablet' && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-5 py-3 rounded-2xl bg-black/86 border border-white/15 backdrop-blur-xl shadow-2xl flex items-center gap-3 max-w-md">
           <span className="px-2.5 py-1 rounded-xl bg-rose-600 text-white font-mono text-sm font-extrabold shrink-0">
             {String(channelOsd.number).padStart(2, '0')}

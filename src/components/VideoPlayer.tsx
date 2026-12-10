@@ -125,10 +125,11 @@ export function VideoPlayer({
   const [showHud, setShowHud] = useState(!fillScreen);
   const [toolbarKeyNav, setToolbarKeyNav] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
-  const [forceProxy, setForceProxy] = useState(false);
+  const [proxyState, setProxyState] = useState<{ key: string; enabled: boolean }>({ key: '', enabled: false });
   const [nativeActive, setNativeActive] = useState(false);
   const nativeActiveRef = useRef(false);
   const playbackSeqRef = useRef(0);
+  const engineCleanupChainRef = useRef<Promise<void>>(Promise.resolve());
 
   const setNativeActiveState = useCallback((active: boolean) => {
     nativeActiveRef.current = active;
@@ -148,6 +149,8 @@ export function VideoPlayer({
   }, []);
 
   const activeSource = channel?.sources[sourceIndex] ?? channel?.sources[0] ?? null;
+  const streamKey = `${channel?.id ?? ''}:${sourceIndex}`;
+  const forceProxy = proxyState.enabled && proxyState.key === streamKey;
   const isRadio = channel?.category === 'Radio' || activeSource?.type === 'audio';
   // Native ExoPlayer renders fullscreen behind a transparent WebView, so only activate in fullscreen single-player mode
   const shouldUseNativeExo = Boolean(
@@ -155,7 +158,6 @@ export function VideoPlayer({
   );
 
   useEffect(() => {
-    setForceProxy(false);
     setQualities([]);
     setSelectedQuality('auto');
     setQualityMenuOpen(false);
@@ -390,26 +392,40 @@ export function VideoPlayer({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [showHud, fillScreen, toolbarKeyNav, blockToolbarKeys, dualMode, isSelectedSlot, sourceMenuOpen, qualityMenuOpen, revealHud, hideHud]);
 
-  const cleanupWebEngines = useCallback(async () => {
+  // Strictly serialize hls.js / Shaka teardown so a previous effect's async shaka.destroy() can never wipe a newly attached stream
+  const cleanupWebEngines = useCallback((resetVideoElement = true): Promise<void> => {
     if (loadTimerRef.current) {
       window.clearTimeout(loadTimerRef.current);
       loadTimerRef.current = null;
     }
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
-    if (shakaRef.current) {
-      try {
-        await shakaRef.current.destroy();
-      } catch {}
-      shakaRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.removeAttribute('src');
-      videoRef.current.load();
-    }
+    const prevHls = hlsRef.current;
+    hlsRef.current = null;
+    const prevShaka = shakaRef.current;
+    shakaRef.current = null;
+
+    const run = async () => {
+      if (prevHls) {
+        try {
+          prevHls.destroy();
+        } catch {}
+      }
+      if (prevShaka) {
+        try {
+          await prevShaka.destroy();
+        } catch {}
+      }
+      if (resetVideoElement && videoRef.current) {
+        try {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute('src');
+          videoRef.current.load();
+        } catch {}
+      }
+    };
+
+    const next = engineCleanupChainRef.current.then(run, run);
+    engineCleanupChainRef.current = next;
+    return next;
   }, []);
 
   const stopNativePlayer = useCallback(async () => {
@@ -432,7 +448,7 @@ export function VideoPlayer({
         activeSource.type !== 'audio'
       ) {
         setStatusNote('Đang chuyển qua bộ đệm tương thích CORS...');
-        setForceProxy(true);
+        setProxyState({ key: streamKey, enabled: true });
         return;
       }
 
@@ -445,7 +461,7 @@ export function VideoPlayer({
         setStatusNote('');
       }
     },
-    [channel, sourceIndex, onSelectSource, forceProxy, activeSource]
+    [channel, sourceIndex, onSelectSource, forceProxy, streamKey, activeSource]
   );
 
   // Main stream loader (supports Native Media3 ExoPlayer, dynamic Shaka Player, dynamic hls.js, native audio)
@@ -459,11 +475,11 @@ export function VideoPlayer({
     let exoQualSub: { remove: () => Promise<void> } | null = null;
 
     const startPlayback = async () => {
-      await cleanupWebEngines();
+      await cleanupWebEngines(true);
       if (!shouldUseNativeExo && nativeActiveRef.current) {
         await stopNativePlayer();
       }
-      if (cancelled) return;
+      if (cancelled || playbackSeqRef.current !== mySeq) return;
 
       setErrorMsg('');
       setStatus(activeSource.type === 'vieon-api' ? 'resolving' : 'loading');
@@ -786,7 +802,9 @@ export function VideoPlayer({
       abortCtrl.abort();
       void exoStateSub?.remove();
       void exoQualSub?.remove();
-      void cleanupWebEngines();
+      // Tear down engines synchronously via serialized chain; only reset <video> here if unmounting (not superseded)
+      const isSuperseding = playbackSeqRef.current !== mySeq;
+      void cleanupWebEngines(!isSuperseding);
       // Only stop Native ExoPlayer if this effect is unmounting / not immediately superseded by a newer playback effect
       queueMicrotask(() => {
         if (playbackSeqRef.current === mySeq && nativeActiveRef.current) {
@@ -1085,7 +1103,7 @@ export function VideoPlayer({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setForceProxy(false);
+                setProxyState({ key: streamKey, enabled: false });
                 setRetryToken((t) => t + 1);
               }}
               className="tv-focus inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
@@ -1162,10 +1180,10 @@ export function VideoPlayer({
                     : 'px-3 pb-3 pt-10 sm:px-4 sm:pb-4'
             } ${showHud || !isPlaying || status === 'error' ? 'pointer-events-auto' : 'pointer-events-none'}`}
           >
-            {/* ONE Unified Glassmorphism Dock wrapping Left, Center & Right (brighter & more translucent frosted glass) */}
+            {/* ONE Unified Dark Glass Dock matching the Left Channel List panel (#0a0d14/94) */}
             <div
               ref={toolbarRef}
-              className={`w-full bg-[#1f273a]/64 bg-gradient-to-b from-white/[0.14] to-white/[0.04] backdrop-blur-2xl border border-white/25 shadow-2xl shadow-black/70 ${
+              className={`w-full bg-[#0a0d14]/94 backdrop-blur-2xl border border-white/10 shadow-2xl shadow-black/85 ${
                 isPipOverlay
                   ? 'rounded-xl px-2 py-1.5 overflow-hidden'
                   : compact

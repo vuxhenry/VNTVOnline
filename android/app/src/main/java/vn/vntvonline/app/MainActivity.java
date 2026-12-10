@@ -10,7 +10,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -186,13 +185,28 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void hideSoftKeyboardInternal() {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        WebView webView = getBridge().getWebView();
+        try {
+            new WindowInsetsControllerCompat(getWindow(), webView).hide(WindowInsetsCompat.Type.ime());
+        } catch (Exception ignored) {}
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
+        }
+    }
+
     private void handleBackNavigation() {
         if (textInputActive) {
+            textInputActive = false;
+            hideSoftKeyboardInternal();
             dispatchJsKey("Escape");
             lastBackPressMs = 0L;
             return;
         }
         if (overlayOpen) {
+            hideSoftKeyboardInternal();
             dispatchJsKey("Escape");
             lastBackPressMs = 0L;
             return;
@@ -290,59 +304,28 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void showSoftKeyboard() {
-            showSoftKeyboardAt(-1f, -1f);
+            runOnUiThread(() -> {
+                if (getBridge() == null || getBridge().getWebView() == null) return;
+                WebView webView = getBridge().getWebView();
+                webView.requestFocus();
+                try {
+                    new WindowInsetsControllerCompat(getWindow(), webView).show(WindowInsetsCompat.Type.ime());
+                } catch (Exception ignored) {}
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+                }
+            });
         }
 
         @JavascriptInterface
         public void showSoftKeyboardAt(float cssX, float cssY) {
-            runOnUiThread(() -> {
-                if (getBridge() == null || getBridge().getWebView() == null) return;
-                WebView webView = getBridge().getWebView();
-                webView.setFocusable(true);
-                webView.setFocusableInTouchMode(true);
-                webView.requestFocus();
-
-                // Simulate a real tap at the input coordinates so Chromium WebView opens its native InputConnection on Google TV
-                if (cssX >= 0f && cssY >= 0f) {
-                    float density = getResources().getDisplayMetrics().density;
-                    float px = cssX * density;
-                    float py = cssY * density;
-                    long now = SystemClock.uptimeMillis();
-                    MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, px, py, 0);
-                    MotionEvent up = MotionEvent.obtain(now, now + 25, MotionEvent.ACTION_UP, px, py, 0);
-                    webView.dispatchTouchEvent(down);
-                    webView.dispatchTouchEvent(up);
-                    down.recycle();
-                    up.recycle();
-                }
-
-                webView.postDelayed(() -> {
-                    if (isFinishing() || isExiting) return;
-                    webView.requestFocus();
-                    try {
-                        new WindowInsetsControllerCompat(getWindow(), webView).show(WindowInsetsCompat.Type.ime());
-                    } catch (Exception ignored) {}
-                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) {
-                        imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
-                    }
-                }, 90L);
-            });
+            showSoftKeyboard();
         }
 
         @JavascriptInterface
         public void hideSoftKeyboard() {
-            runOnUiThread(() -> {
-                if (getBridge() == null || getBridge().getWebView() == null) return;
-                WebView webView = getBridge().getWebView();
-                try {
-                    new WindowInsetsControllerCompat(getWindow(), webView).hide(WindowInsetsCompat.Type.ime());
-                } catch (Exception ignored) {}
-                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
-                }
-            });
+            runOnUiThread(() -> hideSoftKeyboardInternal());
         }
     }
 

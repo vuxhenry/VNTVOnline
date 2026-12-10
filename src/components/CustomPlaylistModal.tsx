@@ -147,35 +147,26 @@ export function CustomPlaylistModal({
   const exitInputEdit = useCallback((hideIme = true) => {
     setEditingInputId(null);
     window.VNTVNative?.setTextInputActive?.(false);
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+      active.blur();
+    }
     if (hideIme) window.VNTVNative?.hideSoftKeyboard?.();
   }, []);
 
-  const triggerNativeKeyboardFor = useCallback((el: HTMLInputElement) => {
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    if (window.VNTVNative?.showSoftKeyboardAt) {
-      window.VNTVNative.showSoftKeyboardAt(cx, cy);
-    } else {
+  const enterInputEdit = useCallback((el: HTMLInputElement, forceNativeIme = false) => {
+    const id = el.dataset.inputId || el.name || 'input';
+    setVkTarget(null);
+    setPinPadTarget(null);
+    setEditingInputId(id);
+    window.VNTVNative?.setTextInputActive?.(true);
+    if (document.activeElement !== el) {
+      el.focus();
+    }
+    if (forceNativeIme) {
       window.VNTVNative?.showSoftKeyboard?.();
     }
   }, []);
-
-  const enterInputEdit = useCallback(
-    (el: HTMLInputElement) => {
-      const id = el.dataset.inputId || el.name || 'input';
-      setVkTarget(null);
-      setEditingInputId(id);
-      window.VNTVNative?.setTextInputActive?.(true);
-      el.focus();
-      try {
-        const len = el.value.length;
-        el.setSelectionRange(len, len);
-      } catch {}
-      triggerNativeKeyboardFor(el);
-    },
-    [triggerNativeKeyboardFor]
-  );
 
   const openVirtualKeyboard = useCallback(
     (target: VirtualKeyboardTarget) => {
@@ -430,7 +421,7 @@ export function CustomPlaylistModal({
           closeVirtualKeyboard(true);
           return;
         }
-        if (isEditingThisInput) {
+        if (isEditingThisInput || editingInputId || isInput) {
           exitInputEdit(true);
           return;
         }
@@ -517,8 +508,8 @@ export function CustomPlaylistModal({
           }
 
           if (!isEditingThisInput) {
-            // First OK press on an input -> enter edit mode & pop up Android on-screen keyboard!
-            enterInputEdit(inputEl);
+            // First OK press on an input -> enter edit mode
+            enterInputEdit(inputEl, isTvDevice);
           } else {
             // Second OK press while editing -> confirm value & advance cleanly!
             exitInputEdit(true);
@@ -795,7 +786,7 @@ export function CustomPlaylistModal({
       setVkTarget(null);
       window.setTimeout(() => {
         const el = modalRef.current?.querySelector<HTMLInputElement>(`[data-input-id="${targetId}"]`);
-        if (el) enterInputEdit(el);
+        if (el) enterInputEdit(el, true);
       }, 40);
       return;
     }
@@ -916,9 +907,17 @@ export function CustomPlaylistModal({
                       data-modal-focus="true"
                       data-input-id="m3u-name"
                       value={name}
-                      onClick={(e) => (isTvDevice ? openVirtualKeyboard('m3u-name') : enterInputEdit(e.currentTarget))}
+                      onFocus={(e) => {
+                        if (!isTvDevice) enterInputEdit(e.currentTarget, false);
+                      }}
+                      onClick={() => {
+                        if (isTvDevice) openVirtualKeyboard('m3u-name');
+                      }}
                       onBlur={() => {
-                        if (editingInputId === 'm3u-name') exitInputEdit(false);
+                        if (editingInputId === 'm3u-name') {
+                          setEditingInputId(null);
+                          window.VNTVNative?.setTextInputActive?.(false);
+                        }
                       }}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Ví dụ: Thể thao, Phim, Kênh riêng tư..."
@@ -948,9 +947,17 @@ export function CustomPlaylistModal({
                       data-modal-focus="true"
                       data-input-id="m3u-url"
                       value={url}
-                      onClick={(e) => (isTvDevice ? openVirtualKeyboard('m3u-url') : enterInputEdit(e.currentTarget))}
+                      onFocus={(e) => {
+                        if (!isTvDevice) enterInputEdit(e.currentTarget, false);
+                      }}
+                      onClick={() => {
+                        if (isTvDevice) openVirtualKeyboard('m3u-url');
+                      }}
                       onBlur={() => {
-                        if (editingInputId === 'm3u-url') exitInputEdit(false);
+                        if (editingInputId === 'm3u-url') {
+                          setEditingInputId(null);
+                          window.VNTVNative?.setTextInputActive?.(false);
+                        }
                       }}
                       onChange={(e) => setUrl(e.target.value)}
                       placeholder="https://example.com/playlist.m3u"
@@ -1040,12 +1047,20 @@ export function CustomPlaylistModal({
                         data-modal-focus="true"
                         data-input-id="pin-unlock"
                         value={pinInput}
-                        onClick={(e) => {
-                          enterInputEdit(e.currentTarget);
-                          setPinPadTarget('unlock');
+                        onFocus={(e) => {
+                          if (!isTvDevice) enterInputEdit(e.currentTarget, false);
+                        }}
+                        onClick={() => {
+                          if (isTvDevice) {
+                            exitInputEdit(true);
+                            setPinPadTarget('unlock');
+                          }
                         }}
                         onBlur={() => {
-                          if (editingInputId === 'pin-unlock') exitInputEdit(false);
+                          if (editingInputId === 'pin-unlock') {
+                            setEditingInputId(null);
+                            window.VNTVNative?.setTextInputActive?.(false);
+                          }
                         }}
                         onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
                         placeholder="Nhập mã PIN 4 số (mặc định: 1234)"
@@ -1058,7 +1073,10 @@ export function CustomPlaylistModal({
                       <button
                         type="button"
                         data-modal-focus="true"
-                        onClick={() => setPinPadTarget((cur) => (cur === 'unlock' ? null : 'unlock'))}
+                        onClick={() => {
+                          exitInputEdit(true);
+                          setPinPadTarget((cur) => (cur === 'unlock' ? null : 'unlock'));
+                        }}
                         title="Mở bàn phím số trên TV"
                         className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/12 text-amber-300 cursor-pointer"
                       >
@@ -1096,12 +1114,20 @@ export function CustomPlaylistModal({
                             data-modal-focus="true"
                             data-input-id="pin-change"
                             value={newPinInput}
-                            onClick={(e) => {
-                              enterInputEdit(e.currentTarget);
-                              setPinPadTarget('change');
+                            onFocus={(e) => {
+                              if (!isTvDevice) enterInputEdit(e.currentTarget, false);
+                            }}
+                            onClick={() => {
+                              if (isTvDevice) {
+                                exitInputEdit(true);
+                                setPinPadTarget('change');
+                              }
                             }}
                             onBlur={() => {
-                              if (editingInputId === 'pin-change') exitInputEdit(false);
+                              if (editingInputId === 'pin-change') {
+                                setEditingInputId(null);
+                                window.VNTVNative?.setTextInputActive?.(false);
+                              }
                             }}
                             onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
                             placeholder="Nhập mã PIN mới (4 số)"
@@ -1114,7 +1140,10 @@ export function CustomPlaylistModal({
                           <button
                             type="button"
                             data-modal-focus="true"
-                            onClick={() => setPinPadTarget((cur) => (cur === 'change' ? null : 'change'))}
+                            onClick={() => {
+                              exitInputEdit(true);
+                              setPinPadTarget((cur) => (cur === 'change' ? null : 'change'));
+                            }}
                             title="Mở bàn phím số trên TV"
                             className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/12 text-amber-300 cursor-pointer"
                           >
@@ -1293,9 +1322,17 @@ export function CustomPlaylistModal({
                     data-modal-focus="true"
                     data-input-id="cloud-url"
                     value={cloudUrl}
-                    onClick={(e) => (isTvDevice ? openVirtualKeyboard('cloud-url') : enterInputEdit(e.currentTarget))}
+                    onFocus={(e) => {
+                      if (!isTvDevice) enterInputEdit(e.currentTarget, false);
+                    }}
+                    onClick={() => {
+                      if (isTvDevice) openVirtualKeyboard('cloud-url');
+                    }}
                     onBlur={() => {
-                      if (editingInputId === 'cloud-url') exitInputEdit(false);
+                      if (editingInputId === 'cloud-url') {
+                        setEditingInputId(null);
+                        window.VNTVNative?.setTextInputActive?.(false);
+                      }
                     }}
                     onChange={(e) => setCloudUrl(e.target.value)}
                     placeholder="https://raw.githubusercontent.com/.../channels.json"
@@ -1352,9 +1389,17 @@ export function CustomPlaylistModal({
                     data-modal-focus="true"
                     data-input-id="update-url"
                     value={updateUrl}
-                    onClick={(e) => (isTvDevice ? openVirtualKeyboard('update-url') : enterInputEdit(e.currentTarget))}
+                    onFocus={(e) => {
+                      if (!isTvDevice) enterInputEdit(e.currentTarget, false);
+                    }}
+                    onClick={() => {
+                      if (isTvDevice) openVirtualKeyboard('update-url');
+                    }}
                     onBlur={() => {
-                      if (editingInputId === 'update-url') exitInputEdit(false);
+                      if (editingInputId === 'update-url') {
+                        setEditingInputId(null);
+                        window.VNTVNative?.setTextInputActive?.(false);
+                      }
                     }}
                     onChange={(e) => setUpdateUrl(e.target.value)}
                     placeholder="URL version.json (tùy chọn)"
