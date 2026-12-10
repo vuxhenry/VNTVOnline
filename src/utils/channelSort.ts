@@ -1,4 +1,5 @@
 import type { Channel } from '../types';
+import { rankChannelSources } from './sourceQuality';
 
 /**
  * Authoritative VNTVOnline channel display order:
@@ -249,6 +250,7 @@ export function sortChannelsByCategory(list: Channel[]): Channel[] {
       return {
         ...ch,
         ...(adult ? { isPrivate: true } : {}),
+        sources: rankChannelSources(ch.sources),
         category: adult
           ? ch.category && ch.category.startsWith('🔒')
             ? ch.category

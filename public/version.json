@@ -1,6 +1,6 @@
 {
-  "version": "3.0.3",
-  "versionCode": 6,
+  "version": "3.0.4",
+  "versionCode": 7,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
-  "changelog": "VNTVOnline v3.0.3: Gọn gàng phần Cấu hình (bỏ tab Gửi bằng QR, giữ sao lưu JSON trong tab Hệ thống), khắc phục lỗi không mở khóa được mã PIN đã đổi từ phiên bản trước (tự đồng bộ mã PIN cũ & lưu bền vững qua SharedPreferences Android, kèm nút đặt lại PIN mặc định 1234 nếu quên)."
+  "changelog": "VNTVOnline v3.0.4: Tự động ưu tiên chọn nguồn phát có chất lượng cao nhất (4K/1080p bitrate cao nhất -> 720p -> SD) thay vì chọn thứ tự ngẫu nhiên, kèm tự đo manifest cho nguồn M3U mới, fallback theo thứ tự chất lượng giảm dần và ép khởi chạy ở mức phân giải cao nhất trên ExoPlayer, hls.js và Shaka Player."
 }

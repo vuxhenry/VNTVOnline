@@ -31,6 +31,14 @@ import type { Channel, ChannelEpg, DualLayoutMode, PlayerStatus, VideoQualityLev
 import { buildProxyUrl, resolveStreamSource } from '../utils/streamResolver';
 import { formatTimeHM } from '../utils/epgService';
 import { NativePlayer } from '../utils/nativePlayer';
+import {
+  clearSourceUnhealthy,
+  formatSourceQualityTag,
+  markSourceUnhealthy,
+  pickBestSourceIndex,
+  recordObservedSourceQuality,
+  scoreSourceQuality
+} from '../utils/sourceQuality';
 
 // 1x1 transparent GIF prevents Android System WebView from painting its giant grey default play poster
 const TRANSPARENT_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -130,6 +138,9 @@ export function VideoPlayer({
   const nativeActiveRef = useRef(false);
   const playbackSeqRef = useRef(0);
   const engineCleanupChainRef = useRef<Promise<void>>(Promise.resolve());
+  const triedSourcesRef = useRef<Set<number>>(new Set());
+  const autoCheckedChannelRef = useRef<string>('');
+  const manualSourceChannelRef = useRef<string>('');
 
   const setNativeActiveState = useCallback((active: boolean) => {
     nativeActiveRef.current = active;
@@ -156,6 +167,12 @@ export function VideoPlayer({
   const shouldUseNativeExo = Boolean(
     useNativeExo && (fillScreen || isBrowserFullscreen) && !compact && !dualMode && !isRadio
   );
+
+  useEffect(() => {
+    triedSourcesRef.current = new Set();
+    autoCheckedChannelRef.current = '';
+    manualSourceChannelRef.current = '';
+  }, [channel?.id]);
 
   useEffect(() => {
     setQualities([]);
@@ -436,6 +453,23 @@ export function VideoPlayer({
     } catch {}
   }, [useNativeExo, setNativeActiveState]);
 
+  const findNextBestUntriedSource = useCallback(
+    (ch: Channel, excludeSet: Set<number>): number => {
+      let bestIdx = -1;
+      let bestScore = -Infinity;
+      for (let i = 0; i < ch.sources.length; i++) {
+        if (excludeSet.has(i)) continue;
+        const score = scoreSourceQuality(ch.sources[i], { preferNonDrmOnInsecureHttp: true });
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    },
+    []
+  );
+
   const tryFallbackOrFail = useCallback(
     (reason: string, allowProxyRetry = false) => {
       if (!channel) return;
@@ -452,16 +486,22 @@ export function VideoPlayer({
         return;
       }
 
-      if (sourceIndex + 1 < channel.sources.length) {
-        setStatusNote(`Nguồn ${sourceIndex + 1} lỗi — tự chuyển sang nguồn ${sourceIndex + 2}...`);
-        onSelectSource(sourceIndex + 1);
+      if (activeSource) {
+        markSourceUnhealthy(activeSource);
+      }
+      triedSourcesRef.current.add(sourceIndex);
+      const nextBestIdx = findNextBestUntriedSource(channel, triedSourcesRef.current);
+
+      if (nextBestIdx >= 0) {
+        setStatusNote(`Nguồn S${sourceIndex + 1} lỗi — chuyển sang nguồn chất lượng cao tiếp theo (S${nextBestIdx + 1})...`);
+        onSelectSource(nextBestIdx);
       } else {
         setStatus('error');
         setErrorMsg(reason || 'Không thể phát kênh này từ các nguồn hiện có.');
         setStatusNote('');
       }
     },
-    [channel, sourceIndex, onSelectSource, forceProxy, streamKey, activeSource]
+    [channel, sourceIndex, onSelectSource, forceProxy, streamKey, activeSource, findNextBestUntriedSource]
   );
 
   // Main stream loader (supports Native Media3 ExoPlayer, dynamic Shaka Player, dynamic hls.js, native audio)
@@ -481,6 +521,28 @@ export function VideoPlayer({
       }
       if (cancelled || playbackSeqRef.current !== mySeq) return;
 
+      // Auto-select the highest-quality playable source on channel entry (respecting manual user selection)
+      if (
+        channel.sources.length > 1 &&
+        !isRadio &&
+        autoCheckedChannelRef.current !== channel.id &&
+        manualSourceChannelRef.current !== channel.id &&
+        triedSourcesRef.current.size === 0
+      ) {
+        autoCheckedChannelRef.current = channel.id;
+        setErrorMsg('');
+        setStatus('resolving');
+        const bestIdx = await pickBestSourceIndex(channel, {
+          probeMissing: true,
+          signal: abortCtrl.signal
+        });
+        if (cancelled || playbackSeqRef.current !== mySeq) return;
+        if (bestIdx !== sourceIndex) {
+          onSelectSource(bestIdx);
+          return;
+        }
+      }
+
       setErrorMsg('');
       setStatus(activeSource.type === 'vieon-api' ? 'resolving' : 'loading');
       revealHud(fillScreen ? 4000 : 4500, false);
@@ -492,9 +554,16 @@ export function VideoPlayer({
         }
       };
 
+      const hasMoreUntriedSources = () => {
+        if (!channel) return false;
+        const nextTried = new Set(triedSourcesRef.current);
+        nextTried.add(sourceIndex);
+        return findNextBestUntriedSource(channel, nextTried) >= 0;
+      };
+
       loadTimerRef.current = window.setTimeout(() => {
         if (!cancelled) {
-          if (nativeActiveRef.current && (!channel || sourceIndex + 1 >= channel.sources.length)) {
+          if (nativeActiveRef.current && !hasMoreUntriedSources()) {
             void stopNativePlayer();
           }
           tryFallbackOrFail('Hết thời gian kết nối tới máy chủ phát.', !nativeActiveRef.current);
@@ -515,6 +584,7 @@ export function VideoPlayer({
                 if (cancelled) return;
                 if (ev.state === 'playing') {
                   clearWatchdog();
+                  clearSourceUnhealthy(activeSource);
                   setStatus('playing');
                   setIsPlaying(true);
                   setStatusNote('');
@@ -526,7 +596,7 @@ export function VideoPlayer({
                 } else if (ev.state === 'error') {
                   clearWatchdog();
                   // Only stop NativePlayer when all sources are exhausted; otherwise let the next source's play() replace it atomically
-                  if (!channel || sourceIndex + 1 >= channel.sources.length) {
+                  if (!hasMoreUntriedSources()) {
                     void stopNativePlayer();
                   }
                   tryFallbackOrFail(ev.message || 'Lỗi ExoPlayer native', false);
@@ -535,6 +605,10 @@ export function VideoPlayer({
               exoQualSub = await NativePlayer.addListener('qualitiesChanged', (ev) => {
                 if (!cancelled && Array.isArray(ev.qualities)) {
                   setQualities(ev.qualities);
+                  const topQ = ev.qualities[0];
+                  if (topQ && topQ.height > 0) {
+                    recordObservedSourceQuality(activeSource, topQ.height, topQ.bandwidth || 0);
+                  }
                 }
               });
 
@@ -618,6 +692,14 @@ export function VideoPlayer({
           shakaRef.current = player;
 
           const cfg: Record<string, unknown> = {
+            abr: {
+              enabled: true,
+              defaultBandwidthEstimate: 25_000_000,
+              bandwidthUpgradeTarget: 0.85,
+              bandwidthDowngradeTarget: 0.95,
+              switchInterval: 2,
+              restrictToElementSize: false
+            },
             streaming: {
               bufferingGoal: 12,
               rebufferingGoal: 2,
@@ -654,21 +736,42 @@ export function VideoPlayer({
 
           await player.load(resolved.url);
           if (!cancelled) {
-            // Collect unique video heights for quality selector
+            clearSourceUnhealthy(activeSource);
+            // Collect unique video heights keeping the highest-bitrate variant per height
             const tracks = player.getVariantTracks();
             const byHeight = new Map<number, VideoQualityLevel>();
+            let topTrack: (typeof tracks)[number] | null = null;
             for (const tr of tracks) {
-              if (tr.height && !byHeight.has(tr.height)) {
-                byHeight.set(tr.height, {
-                  id: String(tr.height),
-                  label: tr.height >= 2160 ? '4K' : `${tr.height}p`,
-                  height: tr.height,
-                  bandwidth: tr.bandwidth
-                });
+              const h = tr.height || 0;
+              const bw = tr.bandwidth || 0;
+              if (
+                !topTrack ||
+                h > (topTrack.height || 0) ||
+                (h === (topTrack.height || 0) && bw > (topTrack.bandwidth || 0))
+              ) {
+                topTrack = tr;
+              }
+              if (h > 0) {
+                const prev = byHeight.get(h);
+                if (!prev || bw > (prev.bandwidth || 0)) {
+                  byHeight.set(h, {
+                    id: String(h),
+                    label: h >= 2160 ? '4K' : `${h}p`,
+                    height: h,
+                    bandwidth: bw
+                  });
+                }
               }
             }
             const sorted = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
             setQualities(sorted);
+            if (topTrack && (topTrack.height || 0) > 0) {
+              recordObservedSourceQuality(activeSource, topTrack.height || 0, topTrack.bandwidth || 0);
+              // Start immediately on the highest resolution/bitrate variant while keeping ABR enabled
+              try {
+                player.selectVariantTrack(topTrack, false);
+              } catch {}
+            }
             await attemptAutoPlay();
           }
           return;
@@ -699,6 +802,10 @@ export function VideoPlayer({
             const hls = new Hls({
               enableWorker: true,
               lowLatencyMode: false,
+              capLevelToPlayerSize: false,
+              abrEwmaDefaultEstimate: 25_000_000,
+              abrBandWidthFactor: 0.95,
+              abrBandWidthUpFactor: 0.85,
               backBufferLength: 30,
               maxBufferLength: 24,
               maxMaxBufferLength: 45,
@@ -718,19 +825,41 @@ export function VideoPlayer({
 
             hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
               if (cancelled) return;
+              clearSourceUnhealthy(activeSource);
               const byHeight = new Map<number, VideoQualityLevel>();
+              let bestIdx = -1;
+              let bestHeight = 0;
+              let bestBitrate = 0;
+
               data.levels.forEach((lvl, idx) => {
                 const h = lvl.height || 0;
-                if (h > 0 && !byHeight.has(h)) {
-                  byHeight.set(h, {
-                    id: String(idx),
-                    label: h >= 2160 ? '4K' : `${h}p`,
-                    height: h,
-                    bandwidth: lvl.bitrate
-                  });
+                const bw = lvl.bitrate || 0;
+                if (h > bestHeight || (h === bestHeight && bw > bestBitrate)) {
+                  bestHeight = h;
+                  bestBitrate = bw;
+                  bestIdx = idx;
+                }
+                if (h > 0) {
+                  const prev = byHeight.get(h);
+                  if (!prev || bw > (prev.bandwidth || 0)) {
+                    byHeight.set(h, {
+                      id: String(idx),
+                      label: h >= 2160 ? '4K' : `${h}p`,
+                      height: h,
+                      bandwidth: bw
+                    });
+                  }
                 }
               });
+
               setQualities(Array.from(byHeight.values()).sort((a, b) => b.height - a.height));
+              if (bestIdx >= 0) {
+                hls.startLevel = bestIdx;
+                hls.nextLevel = bestIdx;
+                if (bestHeight > 0) {
+                  recordObservedSourceQuality(activeSource, bestHeight, bestBitrate);
+                }
+              }
               void attemptAutoPlay();
             });
 
@@ -822,7 +951,10 @@ export function VideoPlayer({
     stopNativePlayer,
     setNativeActiveState,
     revealHud,
-    tryFallbackOrFail
+    tryFallbackOrFail,
+    findNextBestUntriedSource,
+    onSelectSource,
+    isRadio
   ]);
 
   // Apply manual quality selection (#8)
@@ -844,11 +976,16 @@ export function VideoPlayer({
 
       if (shakaRef.current) {
         if (qId === 'auto') {
-          shakaRef.current.configure({ abr: { enabled: true } });
+          shakaRef.current.configure({
+            abr: { enabled: true, defaultBandwidthEstimate: 25_000_000, restrictToElementSize: false }
+          });
         } else {
           shakaRef.current.configure({ abr: { enabled: false } });
-          const match = shakaRef.current.getVariantTracks().find((t) => t.height === height);
-          if (match) shakaRef.current.selectVariantTrack(match, true);
+          const matches = shakaRef.current
+            .getVariantTracks()
+            .filter((t) => t.height === height)
+            .sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
+          if (matches[0]) shakaRef.current.selectVariantTrack(matches[0], true);
         }
       }
     },
@@ -1081,7 +1218,12 @@ export function VideoPlayer({
           <p className={`${compact ? 'text-xs' : 'text-sm'} font-medium text-white`}>
             {status === 'resolving' ? 'Đang lấy luồng trực tiếp...' : `Đang tải ${channel?.title}...`}
           </p>
-          {activeSource && <p className="text-[11px] text-slate-400 mt-0.5">{activeSource.label}</p>}
+          {activeSource && (
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              {activeSource.label}
+              {formatSourceQualityTag(activeSource) ? ` · ${formatSourceQualityTag(activeSource)}` : ''}
+            </p>
+          )}
           {statusNote && (
             <p className="text-[11px] text-amber-300 mt-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/25">
               {statusNote}
@@ -1103,6 +1245,8 @@ export function VideoPlayer({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                triedSourcesRef.current = new Set();
+                if (activeSource) clearSourceUnhealthy(activeSource);
                 setProxyState({ key: streamKey, enabled: false });
                 setRetryToken((t) => t + 1);
               }}
@@ -1115,6 +1259,8 @@ export function VideoPlayer({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
+                  manualSourceChannelRef.current = channel.id;
+                  triedSourcesRef.current = new Set();
                   onSelectSource((sourceIndex + 1) % channel.sources.length);
                 }}
                 className="tv-focus inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer"
@@ -1672,29 +1818,45 @@ export function VideoPlayer({
                         <div
                           ref={dropdownRef}
                           onClick={(e) => e.stopPropagation()}
-                          className="absolute bottom-12 right-0 z-30 min-w-[175px] p-1.5 rounded-xl bg-[#10141f]/95 border border-white/15 backdrop-blur-xl shadow-2xl space-y-0.5"
+                          className="absolute bottom-12 right-0 z-30 min-w-[215px] p-1.5 rounded-xl bg-[#10141f]/95 border border-white/15 backdrop-blur-xl shadow-2xl space-y-0.5"
                         >
                           <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Nguồn phát ({channel.sources.length})
+                            Nguồn phát ({channel.sources.length}) · Cao nhất trước
                           </p>
-                          {channel.sources.map((src, idx) => (
-                            <button
-                              key={`${src.url}-${idx}`}
-                              type="button"
-                              data-hud-menu-item="true"
-                              data-active={idx === sourceIndex ? 'true' : 'false'}
-                              onClick={() => {
-                                onSelectSource(idx);
-                                setSourceMenuOpen(false);
-                                revealHud(5000, true);
-                              }}
-                              className={`tv-focus w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer truncate ${
-                                idx === sourceIndex ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-white/10'
-                              }`}
-                            >
-                              {src.label}
-                            </button>
-                          ))}
+                          {channel.sources.map((src, idx) => {
+                            const qTag = formatSourceQualityTag(src);
+                            return (
+                              <button
+                                key={`${src.url}-${idx}`}
+                                type="button"
+                                data-hud-menu-item="true"
+                                data-active={idx === sourceIndex ? 'true' : 'false'}
+                                onClick={() => {
+                                  manualSourceChannelRef.current = channel.id;
+                                  triedSourcesRef.current = new Set();
+                                  onSelectSource(idx);
+                                  setSourceMenuOpen(false);
+                                  revealHud(5000, true);
+                                }}
+                                className={`tv-focus w-full flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                                  idx === sourceIndex ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                                }`}
+                              >
+                                <span className="truncate">{src.label}</span>
+                                {qTag && (
+                                  <span
+                                    className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
+                                      idx === sourceIndex
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/25'
+                                    }`}
+                                  >
+                                    {qTag}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1736,7 +1898,7 @@ export function VideoPlayer({
                               selectedQuality === 'auto' ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-white/10'
                             }`}
                           >
-                            Tự động
+                            Cao nhất (Auto)
                           </button>
                           {qualities.map((q) => (
                             <button

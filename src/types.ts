@@ -8,6 +8,10 @@ export interface StreamSource {
   headers?: Record<string, string>;
   apiBody?: string;
   needsProxy?: boolean;
+  /** Pre-measured or probed maximum video height in pixels (e.g. 2160, 1080, 720, 540) */
+  maxHeight?: number;
+  /** Pre-measured or probed maximum stream bitrate in bits per second */
+  maxBitrate?: number;
 }
 
 export interface Channel {

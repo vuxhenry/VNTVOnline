@@ -33,6 +33,9 @@ import androidx.media3.exoplayer.drm.LocalMediaDrmCallback;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -165,12 +168,32 @@ public class NativePlayerPlugin extends Plugin {
                 DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                     .setBufferDurationsMs(15_000, 45_000, 1_500, 3_000)
                     .build();
+                // Prioritize highest video resolution & bitrate immediately (25 Mbps initial estimate, fast upgrade, no viewport down-cap)
+                DefaultBandwidthMeter bandwidthMeter = new DefaultBandwidthMeter.Builder(getContext())
+                    .setInitialBitrateEstimate(25_000_000L)
+                    .build();
+                AdaptiveTrackSelection.Factory adaptiveFactory = new AdaptiveTrackSelection.Factory(
+                    2_000,  // minDurationForQualityIncreaseMs: upgrade quickly to 1080p/4K
+                    15_000, // maxDurationForQualityDecreaseMs: avoid premature downgrade
+                    15_000, // minDurationToRetainAfterDiscardMs
+                    0.85f   // bandwidthFraction
+                );
+                DefaultTrackSelector trackSelector = new DefaultTrackSelector(getContext(), adaptiveFactory);
+                trackSelector.setParameters(
+                    trackSelector.buildUponParameters()
+                        .clearVideoSizeConstraints()
+                        .clearViewportSizeConstraints()
+                        .setMaxVideoBitrate(Integer.MAX_VALUE)
+                        .build()
+                );
                 AudioAttributes audioAttributes = new AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build();
 
                 exoPlayer = new ExoPlayer.Builder(getContext(), renderersFactory)
+                    .setTrackSelector(trackSelector)
+                    .setBandwidthMeter(bandwidthMeter)
                     .setLoadControl(loadControl)
                     .setAudioAttributes(audioAttributes, true)
                     .build();
@@ -312,9 +335,16 @@ public class NativePlayerPlugin extends Plugin {
             if (exoPlayer != null) {
                 TrackSelectionParameters.Builder builder = exoPlayer.getTrackSelectionParameters().buildUpon();
                 if (height <= 0) {
-                    builder.clearVideoSizeConstraints();
+                    builder
+                        .clearVideoSizeConstraints()
+                        .clearViewportSizeConstraints()
+                        .setMaxVideoBitrate(Integer.MAX_VALUE);
                 } else {
-                    builder.setMaxVideoSize(Integer.MAX_VALUE, height);
+                    builder
+                        .clearViewportSizeConstraints()
+                        .setMaxVideoSize(Integer.MAX_VALUE, height)
+                        .setMinVideoSize(0, height)
+                        .setMaxVideoBitrate(Integer.MAX_VALUE);
                 }
                 exoPlayer.setTrackSelectionParameters(builder.build());
             }
@@ -407,15 +437,21 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private JSArray collectQualities(Tracks tracks) {
-        Set<Integer> heights = new LinkedHashSet<>();
+        Map<Integer, Integer> heightToBitrate = new HashMap<>();
         for (Tracks.Group group : tracks.getGroups()) {
             if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
             for (int i = 0; i < group.length; i++) {
                 Format f = group.getTrackFormat(i);
-                if (f.height > 0) heights.add(f.height);
+                if (f.height > 0) {
+                    int bw = Math.max(0, f.bitrate);
+                    Integer prev = heightToBitrate.get(f.height);
+                    if (prev == null || bw > prev) {
+                        heightToBitrate.put(f.height, bw);
+                    }
+                }
             }
         }
-        List<Integer> sorted = new ArrayList<>(heights);
+        List<Integer> sorted = new ArrayList<>(heightToBitrate.keySet());
         Collections.sort(sorted, Collections.reverseOrder());
         JSArray arr = new JSArray();
         for (int h : sorted) {
@@ -423,6 +459,10 @@ public class NativePlayerPlugin extends Plugin {
             o.put("id", String.valueOf(h));
             o.put("label", h >= 2160 ? "4K" : (h + "p"));
             o.put("height", h);
+            int bw = heightToBitrate.get(h);
+            if (bw > 0) {
+                o.put("bandwidth", bw);
+            }
             arr.put(o);
         }
         return arr;

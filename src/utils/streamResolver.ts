@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { Channel, StreamSource } from '../types';
 import { isAdultChannel, normalizeChannelCategory, sortChannelsByCategory } from './channelSort';
+import { rankChannelSources } from './sourceQuality';
 
 export interface ResolvedStream {
   url: string;
@@ -271,16 +272,39 @@ export async function fetchCustomM3UPlaylist(
   if (!text.includes('#EXTINF') && !text.includes('http')) {
     throw new Error('Nội dung không phải định dạng danh sách kênh M3U hợp lệ.');
   }
-  const channels = parseM3UTextToChannels(text, {
+  const rawChannels = parseM3UTextToChannels(text, {
     prefixId: `custom-${Date.now().toString(36)}`,
     categoryOverride: isPrivate ? `🔒 ${playlistName}` : playlistName,
     isPrivate,
     startNumber
   });
-  if (channels.length === 0) {
+  if (rawChannels.length === 0) {
     throw new Error('Không tìm thấy kênh hợp lệ trong đường dẫn M3U này.');
   }
-  return channels;
+  // Merge duplicate channel names inside the same custom M3U and rank their sources highest-quality first
+  const deduped: Channel[] = [];
+  const byKey = new Map<string, Channel>();
+  for (const ch of rawChannels) {
+    const k = normalizeTitleKey(ch.title, ch.tvgId);
+    const existing = k ? byKey.get(k) : undefined;
+    if (existing) {
+      for (const s of ch.sources) {
+        if (!existing.sources.some((x) => x.url === s.url)) {
+          existing.sources.push(s);
+        }
+      }
+      if (!existing.logo && ch.logo) existing.logo = ch.logo;
+    } else {
+      const cloned: Channel = { ...ch, sources: [...ch.sources] };
+      deduped.push(cloned);
+      if (k) byKey.set(k, cloned);
+    }
+  }
+  return deduped.map((ch, idx) => ({
+    ...ch,
+    number: startNumber + idx,
+    sources: rankChannelSources(ch.sources)
+  }));
 }
 
 /**
