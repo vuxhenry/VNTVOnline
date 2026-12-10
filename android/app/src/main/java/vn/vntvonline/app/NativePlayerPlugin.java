@@ -1,0 +1,334 @@
+package vn.vntvonline.app;
+
+import android.graphics.Color;
+import android.net.Uri;
+import android.util.Base64;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.dash.DashMediaSource;
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.ui.PlayerView;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+@OptIn(markerClass = UnstableApi.class)
+@CapacitorPlugin(name = "NativePlayer")
+public class NativePlayerPlugin extends Plugin {
+    private ExoPlayer exoPlayer;
+    private PlayerView playerView;
+
+    @PluginMethod
+    public void isAvailable(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("available", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void play(PluginCall call) {
+        final String url = call.getString("url");
+        if (url == null || url.isEmpty()) {
+            call.reject("Missing url");
+            return;
+        }
+        final String type = call.getString("type", "hls");
+        final JSObject clearKeysObj = call.getObject("clearKeys");
+        final JSObject headersObj = call.getObject("headers");
+        final float volume = call.getFloat("volume", 1.0f);
+
+        getActivity().runOnUiThread(() -> {
+            try {
+                ensurePlayerViews();
+                releasePlayerOnly();
+
+                Map<String, String> headers = new HashMap<>();
+                String userAgent = "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36";
+                if (headersObj != null) {
+                    Iterator<String> it = headersObj.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        String v = headersObj.optString(k, "");
+                        if ("user-agent".equalsIgnoreCase(k) && !v.isEmpty()) {
+                            userAgent = v;
+                        } else if (!v.isEmpty()) {
+                            headers.put(k, v);
+                        }
+                    }
+                }
+
+                DefaultHttpDataSource.Factory dsFactory = new DefaultHttpDataSource.Factory()
+                    .setUserAgent(userAgent)
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(10000)
+                    .setReadTimeoutMs(15000);
+                if (!headers.isEmpty()) {
+                    dsFactory.setDefaultRequestProperties(headers);
+                }
+
+                exoPlayer = new ExoPlayer.Builder(getContext()).build();
+                exoPlayer.setVolume(Math.max(0f, Math.min(1f, volume)));
+                playerView.setPlayer(exoPlayer);
+                playerView.setVisibility(View.VISIBLE);
+
+                // Make Capacitor WebView transparent so hardware SurfaceView shines behind HTML HUD
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().setBackgroundColor(Color.TRANSPARENT);
+                }
+
+                exoPlayer.addListener(new Player.Listener() {
+                    @Override
+                    public void onPlaybackStateChanged(int playbackState) {
+                        JSObject ev = new JSObject();
+                        if (playbackState == Player.STATE_BUFFERING) {
+                            ev.put("state", "loading");
+                            notifyListeners("playerState", ev);
+                        } else if (playbackState == Player.STATE_READY) {
+                            ev.put("state", exoPlayer != null && exoPlayer.isPlaying() ? "playing" : "paused");
+                            notifyListeners("playerState", ev);
+                        }
+                    }
+
+                    @Override
+                    public void onIsPlayingChanged(boolean isPlaying) {
+                        JSObject ev = new JSObject();
+                        ev.put("state", isPlaying ? "playing" : "paused");
+                        notifyListeners("playerState", ev);
+                    }
+
+                    @Override
+                    public void onTracksChanged(Tracks tracks) {
+                        emitQualities(tracks);
+                    }
+
+                    @Override
+                    public void onPlayerError(PlaybackException error) {
+                        JSObject ev = new JSObject();
+                        ev.put("state", "error");
+                        ev.put("message", "ExoPlayer: " + error.getErrorCodeName());
+                        notifyListeners("playerState", ev);
+                    }
+                });
+
+                MediaItem mediaItem = new MediaItem.Builder().setUri(Uri.parse(url)).build();
+                MediaSource mediaSource;
+
+                if ("dash".equalsIgnoreCase(type) || url.toLowerCase().contains(".mpd") || clearKeysObj != null) {
+                    DashMediaSource.Factory dashFactory = new DashMediaSource.Factory(dsFactory);
+                    String clearKeyJson = buildClearKeyJson(clearKeysObj);
+                    if (clearKeyJson != null) {
+                        LocalMediaDrmCallback drmCallback = new LocalMediaDrmCallback(clearKeyJson.getBytes(StandardCharsets.UTF_8));
+                        DefaultDrmSessionManager drmManager = new DefaultDrmSessionManager.Builder()
+                            .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                            .setMultiSession(false)
+                            .build(drmCallback);
+                        dashFactory.setDrmSessionManagerProvider(unused -> drmManager);
+                    }
+                    mediaSource = dashFactory.createMediaSource(mediaItem);
+                } else if ("hls".equalsIgnoreCase(type) || url.toLowerCase().contains(".m3u8")) {
+                    mediaSource = new HlsMediaSource.Factory(dsFactory)
+                        .setAllowChunklessPreparation(true)
+                        .createMediaSource(mediaItem);
+                } else {
+                    mediaSource = new DefaultMediaSourceFactory(dsFactory).createMediaSource(mediaItem);
+                }
+
+                exoPlayer.setMediaSource(mediaSource);
+                exoPlayer.prepare();
+                exoPlayer.setPlayWhenReady(true);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("NativePlayer play failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            releasePlayerOnly();
+            if (playerView != null) {
+                playerView.setPlayer(null);
+                playerView.setVisibility(View.GONE);
+            }
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().setBackgroundColor(Color.parseColor("#090b10"));
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setPaused(PluginCall call) {
+        final boolean paused = call.getBoolean("paused", false);
+        getActivity().runOnUiThread(() -> {
+            if (exoPlayer != null) {
+                exoPlayer.setPlayWhenReady(!paused);
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setVolume(PluginCall call) {
+        final float vol = call.getFloat("volume", 1.0f);
+        getActivity().runOnUiThread(() -> {
+            if (exoPlayer != null) {
+                exoPlayer.setVolume(Math.max(0f, Math.min(1f, vol)));
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setQuality(PluginCall call) {
+        final int height = call.getInt("height", 0);
+        getActivity().runOnUiThread(() -> {
+            if (exoPlayer != null) {
+                TrackSelectionParameters.Builder builder = exoPlayer.getTrackSelectionParameters().buildUpon();
+                if (height <= 0) {
+                    builder.clearVideoSizeConstraints();
+                } else {
+                    builder.setMaxVideoSize(Integer.MAX_VALUE, height);
+                }
+                exoPlayer.setTrackSelectionParameters(builder.build());
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void getQualities(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            JSObject ret = new JSObject();
+            ret.put("qualities", exoPlayer != null ? collectQualities(exoPlayer.getCurrentTracks()) : new JSArray());
+            call.resolve(ret);
+        });
+    }
+
+    private void ensurePlayerViews() {
+        if (playerView != null) return;
+        ViewGroup root = getActivity().findViewById(android.R.id.content);
+        if (root == null) return;
+        playerView = new PlayerView(getContext());
+        playerView.setUseController(false);
+        playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        playerView.setBackgroundColor(Color.BLACK);
+        playerView.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        playerView.setVisibility(View.GONE);
+        root.addView(playerView, 0);
+    }
+
+    private void releasePlayerOnly() {
+        if (exoPlayer != null) {
+            try {
+                exoPlayer.stop();
+                exoPlayer.release();
+            } catch (Exception ignored) {}
+            exoPlayer = null;
+        }
+    }
+
+    private void emitQualities(Tracks tracks) {
+        JSObject ev = new JSObject();
+        ev.put("qualities", collectQualities(tracks));
+        notifyListeners("qualitiesChanged", ev);
+    }
+
+    private JSArray collectQualities(Tracks tracks) {
+        Set<Integer> heights = new LinkedHashSet<>();
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                Format f = group.getTrackFormat(i);
+                if (f.height > 0) heights.add(f.height);
+            }
+        }
+        List<Integer> sorted = new ArrayList<>(heights);
+        Collections.sort(sorted, Collections.reverseOrder());
+        JSArray arr = new JSArray();
+        for (int h : sorted) {
+            JSObject o = new JSObject();
+            o.put("id", String.valueOf(h));
+            o.put("label", h >= 2160 ? "4K" : (h + "p"));
+            o.put("height", h);
+            arr.put(o);
+        }
+        return arr;
+    }
+
+    private String buildClearKeyJson(JSObject clearKeysObj) {
+        if (clearKeysObj == null) return null;
+        try {
+            JSONArray keys = new JSONArray();
+            Iterator<String> it = clearKeysObj.keys();
+            while (it.hasNext()) {
+                String kidHex = it.next();
+                String keyHex = clearKeysObj.optString(kidHex, "");
+                if (kidHex.length() == 32 && keyHex.length() == 32) {
+                    JSONObject entry = new JSONObject();
+                    entry.put("kty", "oct");
+                    entry.put("kid", hexToBase64Url(kidHex));
+                    entry.put("k", hexToBase64Url(keyHex));
+                    keys.put(entry);
+                }
+            }
+            if (keys.length() == 0) return null;
+            JSONObject root = new JSONObject();
+            root.put("keys", keys);
+            root.put("type", "temporary");
+            return root.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String hexToBase64Url(String hex) {
+        byte[] bytes = new byte[hex.length() / 2];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        return Base64.encodeToString(bytes, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        releasePlayerOnly();
+        super.handleOnDestroy();
+    }
+}

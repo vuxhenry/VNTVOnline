@@ -1,0 +1,21 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+*.log
+.DS_Store
+
+# Android build caches & local config
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/local.properties
+
+# Private APK signing keys (NEVER commit to GitHub!)
+android/*.jks
+android/*.keystore
+android/keystore.properties
+
+# Skip redundant local APK alias (keep VNTVOnline-release.apk & versioned release)
+releases/VNTVOnline.apk
+

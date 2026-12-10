@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #090b10;
+    color: #f1f5f9;
+    overflow: hidden;
+  }
+
+  /* Transparent WebView backdrop when Native AndroidX Media3 ExoPlayer renders hardware video behind */
+  html.native-exo-active,
+  html.native-exo-active body,
+  html.native-exo-active #root {
+    background-color: transparent !important;
+  }
+}
+
+/* Crisp focus ring for Android TV D-Pad & keyboard navigation */
+.tv-focus:focus-visible {
+  outline: 2.5px solid #fb7185;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(244, 63, 94, 0.22);
+}
+
+/* Subtle dark scrollbars */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Live equalizer bars animation */
+@keyframes eq-bounce {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+.eq-bar-1 {
+  animation: eq-bounce 0.8s ease-in-out infinite;
+  transform-origin: bottom;
+}
+.eq-bar-2 {
+  animation: eq-bounce 0.65s ease-in-out 0.15s infinite;
+  transform-origin: bottom;
+}
+.eq-bar-3 {
+  animation: eq-bounce 0.9s ease-in-out 0.3s infinite;
+  transform-origin: bottom;
+}

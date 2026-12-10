@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">VNTVOnline</string>
+    <string name="title_activity_main">VNTVOnline</string>
+    <string name="package_name">vn.vntvonline.app</string>
+    <string name="custom_url_scheme">vn.vntvonline.app</string>
+</resources>

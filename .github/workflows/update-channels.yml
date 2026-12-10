@@ -1,0 +1,33 @@
+name: Update Verified TV Channels Catalog
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-channels:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Extract and live-verify TV channels
+        run: node scripts/extract-channels.mjs
+
+      - name: Publish updated channels.json
+        run: |
+          cp src/data/channels.json public/channels.json
+          git config user.name "VNTVOnline Bot"
+          git config user.email "bot@vntvonline.local"
+          git add src/data/channels.json public/channels.json
+          git diff --cached --quiet || git commit -m "chore: auto-update verified live channels catalog"
+          git push
