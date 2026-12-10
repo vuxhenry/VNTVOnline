@@ -7,6 +7,8 @@ declare global {
       adjustSystemVolume?: (direction: number) => number;
       getQrSyncUrl?: () => string;
       pollQrSyncItems?: () => string;
+      getSavedPin?: () => string;
+      savePin?: (pin: string) => void;
       showSoftKeyboard?: () => void;
       showSoftKeyboardAt?: (cssX: number, cssY: number) => void;
       hideSoftKeyboard?: () => void;

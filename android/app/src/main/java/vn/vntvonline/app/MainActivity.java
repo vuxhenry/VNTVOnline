@@ -285,6 +285,25 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getSavedPin() {
+            try {
+                return getSharedPreferences("vntvonline_prefs", Context.MODE_PRIVATE).getString("private_pin", "");
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void savePin(String pin) {
+            try {
+                getSharedPreferences("vntvonline_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("private_pin", pin != null ? pin : "")
+                    .apply();
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
         public void setTextInputActive(boolean active) {
             textInputActive = active;
         }

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   Check,
   CheckCircle2,
@@ -12,7 +11,6 @@ import {
   Loader2,
   Lock,
   Plus,
-  QrCode,
   RefreshCw,
   Settings,
   Trash2,
@@ -104,13 +102,14 @@ export function CustomPlaylistModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isTvDevice = detectDeviceFormFactor() === 'tv';
 
-  const [tab, setTab] = useState<'m3u' | 'qr' | 'system'>('m3u');
+  const [tab, setTab] = useState<'m3u' | 'system'>('m3u');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [showChangePin, setShowChangePin] = useState(false);
+  const [pinUnlockFailed, setPinUnlockFailed] = useState(false);
   const [pinPadTarget, setPinPadTarget] = useState<'unlock' | 'change' | null>(null);
   const [vkTarget, setVkTarget] = useState<VirtualKeyboardTarget | null>(null);
   const [vkUpper, setVkUpper] = useState(false);
@@ -118,11 +117,6 @@ export function CustomPlaylistModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  // QR Phone-to-TV sync state
-  const [qrTargetUrl, setQrTargetUrl] = useState('');
-  const [qrDataUrl, setQrDataUrl] = useState('');
-  const [qrStatus, setQrStatus] = useState('Quét mã QR bằng điện thoại cùng Wi-Fi để đẩy link M3U lên màn hình.');
 
   // Cloud Catalog & In-App Update state
   const [cloudUrl, setCloudUrl] = useState(() => getSavedCloudCatalogUrl());
@@ -299,70 +293,10 @@ export function CustomPlaylistModal({
     };
   }, []);
 
-  // Initialize QR code & poll incoming phone M3U pushes while QR tab is open
-  useEffect(() => {
-    if (!open || tab !== 'qr') return;
-    let active = true;
-
-    const initQr = async () => {
-      try {
-        let lanUrl = window.VNTVNative?.getQrSyncUrl?.() || '';
-        if (!lanUrl) {
-          const res = await fetch('/__qr-sync/info');
-          if (res.ok) {
-            const j = (await res.json()) as { lanUrl?: string };
-            lanUrl = j.lanUrl || '';
-          }
-        }
-        if (!lanUrl) {
-          lanUrl = `${window.location.origin}/__qr-sync`;
-        }
-        if (!active) return;
-        setQrTargetUrl(lanUrl);
-        const img = await QRCode.toDataURL(lanUrl, {
-          width: 220,
-          margin: 2,
-          color: { dark: '#090b10', light: '#ffffff' }
-        });
-        if (active) setQrDataUrl(img);
-      } catch {
-        if (active) setQrStatus('Không tạo được mã QR LAN (cần kết nối mạng Wi-Fi cục bộ).');
-      }
-    };
-
-    void initQr();
-
-    const pollTimer = window.setInterval(async () => {
-      try {
-        let items: Array<{ name: string; url: string; isPrivate: boolean }> = [];
-        const nativeRaw = window.VNTVNative?.pollQrSyncItems?.();
-        if (nativeRaw) {
-          items = JSON.parse(nativeRaw) as typeof items;
-        } else {
-          const r = await fetch('/__qr-sync/poll');
-          if (r.ok) {
-            const j = (await r.json()) as { items?: typeof items };
-            items = j.items || [];
-          }
-        }
-        for (const item of items) {
-          if (!active) return;
-          setQrStatus(`Đã nhận "${item.name}" từ điện thoại — đang nạp kênh...`);
-          await onAddPlaylist(item.name, item.url, item.isPrivate);
-          setQrStatus(`Đã thêm thành công "${item.name}" từ điện thoại!`);
-        }
-      } catch {}
-    }, 2000);
-
-    return () => {
-      active = false;
-      window.clearInterval(pollTimer);
-    };
-  }, [open, tab, onAddPlaylist]);
-
   const handleUnlock = useCallback(
     (overridePin?: string) => {
-      const code = overridePin ?? pinInput;
+      const raw = overridePin ?? pinInput;
+      const code = raw.replace(/\D/g, '').slice(0, 4);
       setError('');
       setNotice('');
       if (!/^\d{4}$/.test(code)) {
@@ -371,8 +305,10 @@ export function CustomPlaylistModal({
       }
       const ok = onToggleUnlockPrivate(code);
       if (!ok) {
-        setError('Mã PIN không đúng.');
+        setPinUnlockFailed(true);
+        setError('Mã PIN không đúng. Nếu đã đổi ở bản cũ hoặc quên PIN, bạn có thể bấm "Đặt lại PIN về 1234" bên dưới.');
       } else {
+        setPinUnlockFailed(false);
         setPinInput('');
         setPinPadTarget(null);
         exitInputEdit(true);
@@ -384,7 +320,8 @@ export function CustomPlaylistModal({
 
   const handleSaveNewPin = useCallback(
     (overridePin?: string) => {
-      const code = overridePin ?? newPinInput;
+      const raw = overridePin ?? newPinInput;
+      const code = raw.replace(/\D/g, '').slice(0, 4);
       setError('');
       setNotice('');
       if (!/^\d{4}$/.test(code)) {
@@ -394,6 +331,7 @@ export function CustomPlaylistModal({
       onUpdatePin(code);
       setNewPinInput('');
       setShowChangePin(false);
+      setPinUnlockFailed(false);
       setPinPadTarget(null);
       exitInputEdit(true);
       setNotice('Đã cập nhật mã PIN mới.');
@@ -492,8 +430,8 @@ export function CustomPlaylistModal({
               setPinPadTarget(inputId === 'pin-unlock' ? 'unlock' : 'change');
             } else {
               exitInputEdit(true);
-              if (inputId === 'pin-unlock') handleUnlock();
-              else handleSaveNewPin();
+              if (inputId === 'pin-unlock') handleUnlock(inputEl.value);
+              else handleSaveNewPin(inputEl.value);
             }
             return;
           }
@@ -826,7 +764,7 @@ export function CustomPlaylistModal({
           </button>
         </div>
 
-        {/* Clean 3-tab Switcher */}
+        {/* Clean 2-tab Switcher */}
         <div className="shrink-0 px-5 pt-3 flex items-center gap-1.5 border-b border-white/[0.08] pb-3 flex-wrap">
           <button
             type="button"
@@ -844,24 +782,6 @@ export function CustomPlaylistModal({
             }`}
           >
             <Link2 className="w-3.5 h-3.5" /> Nguồn M3U &amp; PIN
-          </button>
-
-          <button
-            type="button"
-            data-modal-focus="true"
-            data-tab-btn="qr"
-            onClick={() => {
-              setTab('qr');
-              setError('');
-              setNotice('');
-            }}
-            className={`tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border ${
-              tab === 'qr'
-                ? 'bg-rose-600 border-rose-400 text-white'
-                : 'bg-white/[0.05] border-white/10 text-slate-300 hover:bg-white/10'
-            }`}
-          >
-            <QrCode className="w-3.5 h-3.5" /> Gửi bằng QR
           </button>
 
           <button
@@ -1092,6 +1012,24 @@ export function CustomPlaylistModal({
                       </button>
                     </div>
                     {pinPadTarget === 'unlock' && renderInlinePinPad('unlock')}
+                    {pinUnlockFailed && (
+                      <div className="mt-2 flex items-center justify-end">
+                        <button
+                          type="button"
+                          data-modal-focus="true"
+                          onClick={() => {
+                            onToggleUnlockPrivate('__RESET_PIN__');
+                            setPinInput('');
+                            setPinUnlockFailed(false);
+                            setError('');
+                            setNotice('Đã đặt lại mã PIN về mặc định 1234. Bạn có thể nhập 1234 để mở khóa.');
+                          }}
+                          className="tv-focus px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/15 border border-white/12 text-[11px] font-semibold text-amber-300 cursor-pointer"
+                        >
+                          Quên PIN? Đặt lại về 1234
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="pt-1">
@@ -1199,53 +1137,7 @@ export function CustomPlaylistModal({
             </>
           )}
 
-          {/* TAB 2: Phone-to-TV QR M3U Sync */}
-          {tab === 'qr' && (
-            <div className="flex flex-col items-center text-center space-y-4 py-2">
-              <p className="text-xs text-slate-300 max-w-md">{qrStatus}</p>
-              {qrDataUrl ? (
-                <div className="p-3 rounded-2xl bg-white shadow-2xl">
-                  <img src={qrDataUrl} alt="QR Gửi M3U từ điện thoại" className="w-52 h-52" />
-                </div>
-              ) : (
-                <div className="w-52 h-52 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center">
-                  <Loader2 className="w-8 h-8 text-rose-400 animate-spin" />
-                </div>
-              )}
-              {qrTargetUrl && (
-                <code className="px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-sky-300 select-all">
-                  {qrTargetUrl}
-                </code>
-              )}
-              <div className="w-full pt-3 border-t border-white/10 flex items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  data-modal-focus="true"
-                  onClick={onExportBackup}
-                  className="tv-focus inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-semibold text-white cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5 text-emerald-400" /> Xuất sao lưu JSON
-                </button>
-                <button
-                  type="button"
-                  data-modal-focus="true"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="tv-focus inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-semibold text-white cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5 text-amber-400" /> Nhập sao lưu JSON
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="application/json"
-                  onChange={handleImportFile}
-                  className="hidden"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: Startup Auto-Update, Cloud Catalog, ExoPlayer & App Updates */}
+          {/* TAB 2: Startup Auto-Update, Cloud Catalog, ExoPlayer, App Updates & Backup */}
           {tab === 'system' && (
             <div className="space-y-4">
               {/* Auto-sync channel list on startup */}
@@ -1476,6 +1368,36 @@ export function CustomPlaylistModal({
                     )}
                   </div>
                 )}
+              </div>
+
+              {/* Backup / Restore Favorites & Custom Playlists */}
+              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
+                <p className="text-xs font-semibold text-slate-300">Sao lưu &amp; Khôi phục cấu hình</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-modal-focus="true"
+                    onClick={onExportBackup}
+                    className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" /> Xuất JSON
+                  </button>
+                  <button
+                    type="button"
+                    data-modal-focus="true"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-amber-400" /> Nhập JSON
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json"
+                    onChange={handleImportFile}
+                    className="hidden"
+                  />
+                </div>
               </div>
             </div>
           )}

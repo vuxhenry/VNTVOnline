@@ -55,7 +55,58 @@ const STORAGE_DUAL_KEY = 'vntvonline_dual_mode_v1';
 const STORAGE_DUAL_LAYOUT_KEY = 'vntvonline_dual_layout_v2';
 const STORAGE_CUSTOM_PL_KEY = 'vntvonline_custom_playlists_v1';
 const STORAGE_PIN_KEY = 'vntvonline_private_pin_v2';
+const LEGACY_PIN_KEYS = [
+  'vntvonline_private_pin_v2',
+  'vntvonline_private_pin_v1',
+  'vntvonline_adult_pin_v2',
+  'vntvonline_adult_pin_v1',
+  'vntvonline_adult_pin',
+  'vntvonline_pin'
+];
 const DEFAULT_ADULT_PIN = '1234';
+
+function sanitizePin(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const digits = String(raw).replace(/\D/g, '');
+  return /^\d{4}$/.test(digits) ? digits : null;
+}
+
+function loadSavedPin(): string {
+  // 1. Prefer native Android SharedPreferences (survives WebView scheme/update migrations)
+  try {
+    const nativePin = sanitizePin(window.VNTVNative?.getSavedPin?.());
+    if (nativePin) return nativePin;
+  } catch {}
+
+  // 2. Check current and legacy localStorage keys (stripping stray JSON quotes/whitespace)
+  try {
+    for (const key of LEGACY_PIN_KEYS) {
+      const candidate = sanitizePin(localStorage.getItem(key));
+      if (candidate) {
+        // Migrate cleanly to both current localStorage key and Android SharedPreferences
+        try {
+          localStorage.setItem(STORAGE_PIN_KEY, candidate);
+          window.VNTVNative?.savePin?.(candidate);
+        } catch {}
+        return candidate;
+      }
+    }
+  } catch {}
+
+  return DEFAULT_ADULT_PIN;
+}
+
+function persistSavedPin(pin: string): void {
+  const clean = sanitizePin(pin) || DEFAULT_ADULT_PIN;
+  try {
+    localStorage.setItem(STORAGE_PIN_KEY, clean);
+    // Keep legacy key in sync so downgrades/older reads stay consistent
+    localStorage.setItem('vntvonline_private_pin_v1', clean);
+  } catch {}
+  try {
+    window.VNTVNative?.savePin?.(clean);
+  } catch {}
+}
 
 function findDefaultVtv1(list: Channel[]): Channel | undefined {
   return (
@@ -106,13 +157,7 @@ export function App() {
   const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>(() =>
     loadJson<CustomPlaylist[]>(STORAGE_CUSTOM_PL_KEY, [])
   );
-  const [privatePin, setPrivatePin] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_PIN_KEY) || DEFAULT_ADULT_PIN;
-    } catch {
-      return DEFAULT_ADULT_PIN;
-    }
-  });
+  const [privatePin, setPrivatePin] = useState<string>(() => loadSavedPin());
   // Locked by default on app launch — unlocked discreetly inside M3U source config
   const [adultUnlocked, setAdultUnlocked] = useState<boolean>(false);
   const [playlistModalOpen, setPlaylistModalOpen] = useState<boolean>(false);
@@ -699,11 +744,10 @@ export function App() {
   );
 
   const handleSetPin = useCallback((pin: string) => {
-    setPrivatePin(pin);
+    const clean = sanitizePin(pin) || DEFAULT_ADULT_PIN;
+    setPrivatePin(clean);
     setAdultUnlocked(true);
-    try {
-      localStorage.setItem(STORAGE_PIN_KEY, pin);
-    } catch {}
+    persistSavedPin(clean);
   }, []);
 
   const handleLockAdult = useCallback(() => {
@@ -725,10 +769,35 @@ export function App() {
         handleLockAdult();
         return true;
       }
-      if (pin === (privatePin || DEFAULT_ADULT_PIN)) {
+      if (pin === '__RESET_PIN__') {
+        setPrivatePin(DEFAULT_ADULT_PIN);
+        persistSavedPin(DEFAULT_ADULT_PIN);
+        return true;
+      }
+      const inputDigits = sanitizePin(pin);
+      if (!inputDigits) return false;
+
+      // Always re-read persisted PIN too so Android SharedPreferences / migrated PINs are never stale
+      const activePin = sanitizePin(privatePin) || loadSavedPin();
+      if (inputDigits === activePin) {
+        if (activePin !== privatePin) setPrivatePin(activePin);
         setAdultUnlocked(true);
         return true;
       }
+
+      // Also accept a legacy v1 key if the user upgraded from an older version before v2 key existed
+      try {
+        for (const key of LEGACY_PIN_KEYS) {
+          const legacyPin = sanitizePin(localStorage.getItem(key));
+          if (legacyPin && inputDigits === legacyPin) {
+            setPrivatePin(legacyPin);
+            persistSavedPin(legacyPin);
+            setAdultUnlocked(true);
+            return true;
+          }
+        }
+      } catch {}
+
       return false;
     },
     [privatePin, handleLockAdult]
@@ -1340,7 +1409,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setPlaylistModalOpen(true)}
-                title="Cấu hình nguồn M3U, QR & Hệ thống"
+                title="Cấu hình nguồn M3U & Hệ thống"
                 className="tv-focus inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-xs font-medium text-slate-200 cursor-pointer"
               >
                 <Settings className="w-3.5 h-3.5 text-sky-400" />

@@ -1,6 +1,6 @@
 {
-  "version": "3.0.2",
-  "versionCode": 5,
+  "version": "3.0.3",
+  "versionCode": 6,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
-  "changelog": "VNTVOnline v3.0.2: Khắc phục triệt để lỗi treo kênh khi hoán đổi 2 màn hình (đổi vị trí & chuyển 50/50 ↔ PiP tức thì không tải lại luồng), sửa xung đột bàn phím nhập nguồn & PIN, bỏ thông báo tên kênh đè thanh công cụ và đồng bộ màu thanh công cụ tối đen với danh sách kênh."
+  "changelog": "VNTVOnline v3.0.3: Gọn gàng phần Cấu hình (bỏ tab Gửi bằng QR, giữ sao lưu JSON trong tab Hệ thống), khắc phục lỗi không mở khóa được mã PIN đã đổi từ phiên bản trước (tự đồng bộ mã PIN cũ & lưu bền vững qua SharedPreferences Android, kèm nút đặt lại PIN mặc định 1234 nếu quên)."
 }

@@ -1779,7 +1779,7 @@ export function VideoPlayer({
                         hideHud();
                         onOpenSettings();
                       }}
-                      title="Cấu hình nguồn M3U, QR & Hệ thống"
+                      title="Cấu hình nguồn M3U & Hệ thống"
                       className="tv-focus p-1.5 sm:p-2 rounded-xl bg-white/10 hover:bg-white/20 text-sky-300 transition-colors cursor-pointer"
                     >
                       <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
