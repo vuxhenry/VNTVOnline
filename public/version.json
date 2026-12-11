@@ -1,6 +1,6 @@
 {
-  "version": "3.0.5",
-  "versionCode": 8,
+  "version": "3.0.6",
+  "versionCode": 9,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
-  "changelog": "VNTVOnline v3.0.5: Tinh gọn tab Hệ thống & Cloud — chuyển tùy chọn tự cập nhật kênh, tự cập nhật ứng dụng và ExoPlayer sang dạng checkbox thân thiện TV/web, ẩn các dòng địa chỉ URL kênh & ứng dụng, gộp đồng bộ Cloud Catalog vào nút Cập nhật ngay và bỏ mục Sao lưu & Khôi phục cấu hình."
+  "changelog": "VNTVOnline v3.0.6: Thiết kế và đồng bộ lại toàn bộ logo/icon ứng dụng cho Android (Adaptive Icon, Themed Icon, Mipmap), Google TV Banner, iOS (Apple Touch Icon) và Web/PWA khớp với biểu tượng TV gradient rose-amber ở góc trên trái giao diện web."
 }
