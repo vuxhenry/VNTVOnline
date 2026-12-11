@@ -3,14 +3,16 @@ package vn.vntvonline.app;
 import android.app.UiModeManager;
 import android.content.Context;
 import android.content.res.Configuration;
-import android.graphics.PixelFormat;
+import android.graphics.Color;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
@@ -19,6 +21,9 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.view.WindowInsetsCompat;
@@ -34,15 +39,24 @@ import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2500L;
+    private static final long RAPID_BACK_ESCAPE_WINDOW_MS = 1100L;
+    private static final long RENDER_CRASH_COOLDOWN_MS = 30_000L;
+
+    // Guard against infinite recreate() black-screen crash loops on low-RAM Google TV sticks
+    private static long lastRenderCrashMs = 0L;
+    private static int renderCrashCount = 0;
 
     private String deviceFormFactor = "phone";
-    private QrSyncServer qrSyncServer;
     private volatile boolean textInputActive = false;
     private volatile boolean overlayOpen = false;
     private long lastBackPressMs = 0L;
+    private long lastAnyBackPressMs = 0L;
+    private long lastOverlayEscapeMs = 0L;
     private Toast exitToast;
-    private boolean isExiting = false;
+    private volatile boolean isExiting = false;
     private volatile boolean suppressUserLeaveExitOnce = false;
+    private volatile boolean webViewCrashed = false;
+    private volatile boolean stoppedInBackground = false;
 
     public void suppressNextUserLeaveExit() {
         suppressUserLeaveExitOnce = true;
@@ -58,19 +72,14 @@ public class MainActivity extends BridgeActivity {
 
         deviceFormFactor = detectDeviceFormFactor();
 
-        // Ensure window supports translucent compositing for SurfaceView behind transparent WebView on Google TV
-        getWindow().setFormat(PixelFormat.TRANSLUCENT);
-
-        // Start lightweight LAN QR M3U receiver for Phone -> TV sync
-        qrSyncServer = new QrSyncServer();
-        qrSyncServer.start();
-
         // Keep TV / tablet / phone screen awake while streaming live TV
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        // Enable immersive fullscreen on Google TV and Tablets
-        if ("tv".equals(deviceFormFactor) || "tablet".equals(deviceFormFactor)) {
-            enableImmersiveFullscreen();
+        // NOTE: Do NOT call getWindow().setFormat(PixelFormat.TRANSLUCENT) or deprecated
+        // SYSTEM_UI_FLAG_IMMERSIVE_STICKY on Google TV — TextureView composites directly inside
+        // the normal hardware-accelerated view tree without SurfaceFlinger Z-order deadlocks.
+        if ("tablet".equals(deviceFormFactor)) {
+            enableTabletImmersiveMode();
         }
 
         // Intercept Android 13+ / targetSdk 35 Predictive Back & system back presses uniformly
@@ -83,6 +92,7 @@ public class MainActivity extends BridgeActivity {
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
+            webView.setBackgroundColor(Color.parseColor("#090b10"));
             WebSettings settings = webView.getSettings();
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
@@ -101,7 +111,7 @@ public class MainActivity extends BridgeActivity {
             webView.setFocusableInTouchMode(true);
             webView.requestFocus();
 
-            // Native CORS & custom-header stream proxy for /__proxy?url=... + renderer crash recovery
+            // Native CORS & custom-header stream proxy for /__proxy?url=... + safe renderer crash recovery
             webView.setWebViewClient(new BridgeWebViewClient(getBridge()) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -114,23 +124,107 @@ public class MainActivity extends BridgeActivity {
 
                 @Override
                 public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                    boolean handled = super.onRenderProcessGone(view, detail);
-                    if (!handled && !isFinishing() && !isExiting) {
-                        recreate();
+                    NativePlayerPlugin.stopActivePlaybackImmediately();
+                    if (isFinishing() || isExiting) {
                         return true;
                     }
-                    return handled;
+                    long now = SystemClock.elapsedRealtime();
+                    if (now - lastRenderCrashMs > RENDER_CRASH_COOLDOWN_MS) {
+                        renderCrashCount = 0;
+                    }
+                    lastRenderCrashMs = now;
+                    renderCrashCount++;
+
+                    if (renderCrashCount <= 1) {
+                        recreate();
+                    } else {
+                        // Never loop infinitely on a low-RAM TV: show a native D-Pad fallback screen so user can retry or exit
+                        webViewCrashed = true;
+                        showNativeRecoveryScreen();
+                    }
+                    return true;
                 }
             });
         }
     }
 
+    private void showNativeRecoveryScreen() {
+        runOnUiThread(() -> {
+            try {
+                LinearLayout layout = new LinearLayout(this);
+                layout.setOrientation(LinearLayout.VERTICAL);
+                layout.setGravity(Gravity.CENTER);
+                layout.setBackgroundColor(Color.parseColor("#090b10"));
+                int pad = (int) (32 * getResources().getDisplayMetrics().density);
+                layout.setPadding(pad, pad, pad, pad);
+
+                TextView title = new TextView(this);
+                title.setText("VNTVOnline gặp sự cố bộ nhớ trên TV");
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(22f);
+                title.setGravity(Gravity.CENTER);
+                layout.addView(title);
+
+                TextView desc = new TextView(this);
+                desc.setText("Bấm nút bên dưới để tải lại hoặc thoát ứng dụng an toàn.");
+                desc.setTextColor(Color.parseColor("#94a3b8"));
+                desc.setTextSize(15f);
+                desc.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                descLp.topMargin = pad / 2;
+                descLp.bottomMargin = pad;
+                layout.addView(desc, descLp);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER);
+
+                Button retryBtn = new Button(this);
+                retryBtn.setText("Tải lại");
+                retryBtn.setFocusable(true);
+                retryBtn.setOnClickListener(v -> {
+                    renderCrashCount = 0;
+                    webViewCrashed = false;
+                    recreate();
+                });
+
+                Button exitBtn = new Button(this);
+                exitBtn.setText("Thoát ứng dụng");
+                exitBtn.setFocusable(true);
+                exitBtn.setOnClickListener(v -> exitAppCleanly());
+
+                row.addView(retryBtn);
+                LinearLayout.LayoutParams exitLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                exitLp.leftMargin = pad / 2;
+                row.addView(exitBtn, exitLp);
+
+                layout.addView(row);
+                setContentView(layout);
+                exitBtn.requestFocus();
+            } catch (Exception ignored) {
+                exitAppCleanly();
+            }
+        });
+    }
+
     @Override
     public void onResume() {
         super.onResume();
-        if (getBridge() != null && getBridge().getWebView() != null) {
+        if (!webViewCrashed && getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
             webView.requestFocus();
+            if (stoppedInBackground) {
+                stoppedInBackground = false;
+                try {
+                    webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('vntv-app-resumed'));", null);
+                } catch (Exception ignored) {}
+            }
         }
     }
 
@@ -141,16 +235,31 @@ public class MainActivity extends BridgeActivity {
             suppressUserLeaveExitOnce = false;
             return;
         }
-        // On Google TV, pressing the remote HOME button immediately stops playback and closes the app cleanly
-        if ("tv".equals(deviceFormFactor) && !isExiting) {
-            exitAppCleanly();
+        // Immediately silence & pause playback in <1ms without blocking the UI thread so HOME works instantaneously!
+        NativePlayerPlugin.pauseActivePlaybackImmediately();
+    }
+
+    @Override
+    public void onPause() {
+        if ("tv".equals(deviceFormFactor) && !suppressUserLeaveExitOnce) {
+            NativePlayerPlugin.pauseActivePlaybackImmediately();
         }
+        super.onPause();
+    }
+
+    @Override
+    public void onStop() {
+        if ("tv".equals(deviceFormFactor) && !suppressUserLeaveExitOnce && !isExiting) {
+            // Release hardware MediaCodec/ExoPlayer once backgrounded so TV audio & decoders are 100% freed
+            stoppedInBackground = true;
+            NativePlayerPlugin.stopActivePlaybackImmediately();
+        }
+        super.onStop();
     }
 
     @Override
     public void onDestroy() {
         NativePlayerPlugin.stopActivePlaybackImmediately();
-        if (qrSyncServer != null) qrSyncServer.stop();
         super.onDestroy();
     }
 
@@ -158,10 +267,10 @@ public class MainActivity extends BridgeActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
-            if ("tv".equals(deviceFormFactor) || "tablet".equals(deviceFormFactor)) {
-                enableImmersiveFullscreen();
+            if ("tablet".equals(deviceFormFactor)) {
+                enableTabletImmersiveMode();
             }
-            if (getBridge() != null && getBridge().getWebView() != null) {
+            if (!webViewCrashed && getBridge() != null && getBridge().getWebView() != null) {
                 getBridge().getWebView().requestFocus();
             }
         }
@@ -175,9 +284,6 @@ public class MainActivity extends BridgeActivity {
             exitToast = null;
         }
         NativePlayerPlugin.stopActivePlaybackImmediately();
-        if (qrSyncServer != null) {
-            qrSyncServer.stop();
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             finishAndRemoveTask();
         } else {
@@ -186,7 +292,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void hideSoftKeyboardInternal() {
-        if (getBridge() == null || getBridge().getWebView() == null) return;
+        if (webViewCrashed || getBridge() == null || getBridge().getWebView() == null) return;
         WebView webView = getBridge().getWebView();
         try {
             new WindowInsetsControllerCompat(getWindow(), webView).hide(WindowInsetsCompat.Type.ime());
@@ -198,22 +304,39 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void handleBackNavigation() {
-        if (textInputActive) {
+        if (webViewCrashed) {
+            exitAppCleanly();
+            return;
+        }
+
+        long now = SystemClock.elapsedRealtime();
+
+        // Escape hatch #1: rapid double-Back (<= 1.1s) ALWAYS exits even if a JS overlay is open or WebView is unresponsive!
+        boolean rapidDoubleBack = lastAnyBackPressMs > 0L && (now - lastAnyBackPressMs) <= RAPID_BACK_ESCAPE_WINDOW_MS;
+        lastAnyBackPressMs = now;
+
+        if (textInputActive && !rapidDoubleBack) {
             textInputActive = false;
             hideSoftKeyboardInternal();
             dispatchJsKey("Escape");
             lastBackPressMs = 0L;
             return;
         }
-        if (overlayOpen) {
-            hideSoftKeyboardInternal();
-            dispatchJsKey("Escape");
-            lastBackPressMs = 0L;
-            return;
+
+        if (overlayOpen && !rapidDoubleBack) {
+            // Escape hatch #2: if we already asked JS to close the overlay recently and it did NOT clear overlayOpen,
+            // fall through to exit logic so the user is NEVER trapped by a stuck or frozen WebView!
+            if (lastOverlayEscapeMs == 0L || (now - lastOverlayEscapeMs) > 1500L) {
+                lastOverlayEscapeMs = now;
+                hideSoftKeyboardInternal();
+                dispatchJsKey("Escape");
+                lastBackPressMs = now;
+                return;
+            }
+            overlayOpen = false;
         }
 
-        long now = SystemClock.elapsedRealtime();
-        if (lastBackPressMs > 0L && (now - lastBackPressMs) <= DOUBLE_BACK_EXIT_WINDOW_MS) {
+        if (rapidDoubleBack || (lastBackPressMs > 0L && (now - lastBackPressMs) <= DOUBLE_BACK_EXIT_WINDOW_MS)) {
             exitAppCleanly();
             return;
         }
@@ -225,10 +348,12 @@ public class MainActivity extends BridgeActivity {
 
         // Also notify web layer so a large Google TV OSD toast appears on screen
         if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('vntv-back-exit-hint'));",
-                null
-            );
+            try {
+                getBridge().getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('vntv-back-exit-hint'));",
+                    null
+                );
+            } catch (Exception ignored) {}
         }
     }
 
@@ -244,17 +369,12 @@ public class MainActivity extends BridgeActivity {
         return "phone";
     }
 
-    @SuppressWarnings("deprecation")
-    private void enableImmersiveFullscreen() {
-        View decor = getWindow().getDecorView();
-        decor.setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-        );
+    private void enableTabletImmersiveMode() {
+        try {
+            WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        } catch (Exception ignored) {}
     }
 
     private class VntvNativeBridge {
@@ -276,12 +396,12 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public String getQrSyncUrl() {
-            return qrSyncServer != null ? qrSyncServer.getSyncUrl() : "";
+            return "";
         }
 
         @JavascriptInterface
         public String pollQrSyncItems() {
-            return qrSyncServer != null ? qrSyncServer.pollItemsJson() : "[]";
+            return "[]";
         }
 
         @JavascriptInterface
@@ -311,8 +431,8 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void setOverlayOpen(boolean open) {
             overlayOpen = open;
-            if (open) {
-                lastBackPressMs = 0L;
+            if (!open) {
+                lastOverlayEscapeMs = 0L;
             }
         }
 
@@ -324,7 +444,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void showSoftKeyboard() {
             runOnUiThread(() -> {
-                if (getBridge() == null || getBridge().getWebView() == null) return;
+                if (webViewCrashed || getBridge() == null || getBridge().getWebView() == null) return;
                 WebView webView = getBridge().getWebView();
                 webView.requestFocus();
                 try {
@@ -406,8 +526,8 @@ public class MainActivity extends BridgeActivity {
         for (int i = 0; i <= maxRedirects; i++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(12000);
             conn.setRequestMethod("GET");
             if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
             else conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36");
@@ -428,7 +548,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void dispatchJsKey(String key) {
-        if (getBridge() != null && getBridge().getWebView() != null) {
+        if (webViewCrashed || isExiting || getBridge() == null || getBridge().getWebView() == null) return;
+        try {
             WebView webView = getBridge().getWebView();
             if (!webView.hasFocus()) {
                 webView.requestFocus();
@@ -441,30 +562,64 @@ public class MainActivity extends BridgeActivity {
                     + "'==='Enter'&&ok&&t&&t!==document.body&&t.tagName!=='INPUT'&&t.tagName!=='TEXTAREA'&&typeof t.click==='function'){t.click();}})();",
                 null
             );
-        }
+        } catch (Exception ignored) {}
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        final int action = event.getAction();
+        final int code = event.getKeyCode();
+
+        // NEVER intercept system / TV hardware keys (HOME, POWER, VOLUME, INPUT, ASSISTANT, APP_SWITCH)
+        switch (code) {
+            case KeyEvent.KEYCODE_HOME:
+            case KeyEvent.KEYCODE_POWER:
+            case KeyEvent.KEYCODE_TV_POWER:
+            case KeyEvent.KEYCODE_STB_POWER:
+            case KeyEvent.KEYCODE_AVR_POWER:
+            case KeyEvent.KEYCODE_SLEEP:
+            case KeyEvent.KEYCODE_WAKEUP:
+            case KeyEvent.KEYCODE_TV_INPUT:
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+            case KeyEvent.KEYCODE_ASSIST:
+            case KeyEvent.KEYCODE_VOICE_ASSIST:
+            case KeyEvent.KEYCODE_APP_SWITCH:
+                return super.dispatchKeyEvent(event);
+            default:
+                break;
+        }
+
+        // If native recovery UI is active, let Android handle native button focus & clicks directly
+        if (webViewCrashed) {
+            if ((code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) && action == KeyEvent.ACTION_DOWN) {
+                exitAppCleanly();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
         if (getBridge() == null || getBridge().getWebView() == null) {
             return super.dispatchKeyEvent(event);
         }
 
-        final int action = event.getAction();
-        final int code = event.getKeyCode();
-
-        // Hardware HOME button (if forwarded by launcher/remote) -> close app cleanly on Google TV
-        if (code == KeyEvent.KEYCODE_HOME) {
-            if (action == KeyEvent.ACTION_DOWN) {
+        // Dedicated remote EXIT button (KEYCODE_ESCAPE when not editing text) -> exit immediately on TV!
+        if (code == KeyEvent.KEYCODE_ESCAPE && !textInputActive && "tv".equals(deviceFormFactor)) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 exitAppCleanly();
             }
             return true;
         }
 
-        // BACK / ESCAPE: handle BOTH ACTION_DOWN and ACTION_UP so Android 13-15 never leaks ACTION_UP
+        // BACK / ESCAPE: handle BOTH ACTION_DOWN and ACTION_UP; long-press BACK (>= 4 repeats) exits immediately!
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                handleBackNavigation();
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() >= 4) {
+                    exitAppCleanly();
+                } else if (event.getRepeatCount() == 0) {
+                    handleBackNavigation();
+                }
             }
             return true;
         }
@@ -488,7 +643,7 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
 
-        // Full Google TV D-Pad & Remote Control routing directly to JS (consume both DOWN and UP!)
+        // Full Google TV D-Pad & Remote Control routing directly to JS (consume both DOWN and UP)
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP:
                 if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowUp");

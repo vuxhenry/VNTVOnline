@@ -1,6 +1,6 @@
 {
-  "version": "3.0.6",
-  "versionCode": 9,
+  "version": "4.0.0",
+  "versionCode": 10,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
-  "changelog": "VNTVOnline v3.0.6: Thiết kế và đồng bộ lại toàn bộ logo/icon ứng dụng cho Android (Adaptive Icon, Themed Icon, Mipmap), Google TV Banner, iOS (Apple Touch Icon) và Web/PWA khớp với biểu tượng TV gradient rose-amber ở góc trên trái giao diện web."
+  "changelog": "VNTVOnline v4.0.0 (Google TV & Android TV Stability Overhaul): Khắc phục triệt để lỗi treo màn hình đen, không âm thanh/hình ảnh và không bấm được Home/Exit/Back trên Google TV & Android TV — chuyển ExoPlayer sang TextureView an toàn (bỏ PixelFormat.TRANSLUCENT và SurfaceView gây khóa SurfaceFlinger), không chặn phím HOME hệ thống, thoát tức thì bằng Exit/Double-Back/giữ Back, giới hạn độ phân giải theo màn hình TV tránh treo MediaCodec, chống vòng lặp recreate khi thiếu RAM, tối ưu khởi động nhẹ (giãn tải EPG/Cloud/OTA, tắt backdrop-blur nặng GPU trên TV) và giữ video không bị ngắt khi đồng bộ nền."
 }

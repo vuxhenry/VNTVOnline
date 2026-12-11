@@ -320,11 +320,47 @@ async function fetchManifestTextFast(
   signal?: AbortSignal
 ): Promise<string> {
   if (Capacitor.isNativePlatform()) {
-    const res = await CapacitorHttp.get({
-      url,
-      headers: headers || {},
-      connectTimeout: timeoutMs,
-      readTimeout: timeoutMs
+    // Hard JS timeout guard because native DNS/TLS handshakes can ignore connectTimeout on slow TV networks
+    const res = await new Promise<{ status: number; data: unknown }>((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('Aborted'));
+        }
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          reject(new Error('Probe timeout'));
+        }
+      }, timeoutMs + 350);
+
+      CapacitorHttp.get({
+        url,
+        headers: headers || {},
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs
+      }).then(
+        (r) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            resolve(r);
+          }
+        },
+        (err) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            reject(err);
+          }
+        }
+      );
     });
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`HTTP ${res.status}`);

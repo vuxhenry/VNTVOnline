@@ -69,7 +69,7 @@ export async function fetchCloudCatalog(url: string): Promise<Channel[]> {
 
   let data: CatalogData | null = null;
   if (Capacitor.isNativePlatform()) {
-    const res = await CapacitorHttp.get({ url });
+    const res = await CapacitorHttp.get({ url, connectTimeout: 8000, readTimeout: 10000 });
     data = typeof res.data === 'string' ? (JSON.parse(res.data) as CatalogData) : (res.data as CatalogData);
   } else {
     let res: Response;

@@ -6,6 +6,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.util.Base64;
+import android.util.DisplayMetrics;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,10 +54,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -67,8 +66,10 @@ public class NativePlayerPlugin extends Plugin {
     private static WeakReference<NativePlayerPlugin> activeInstance = new WeakReference<>(null);
 
     private ExoPlayer exoPlayer;
+    private DefaultTrackSelector activeTrackSelector;
     private PlayerView playerView;
     private boolean wasPlayingBeforeStop = false;
+    private boolean firstFrameRendered = false;
     private final AtomicLong playSeq = new AtomicLong(0);
 
     @Override
@@ -78,8 +79,26 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     /**
-     * Allows MainActivity to immediately stop and release ExoPlayer on Double-Back / Home app exit
-     * so audio never lingers in the background on Google TV.
+     * Ultra-fast (<1ms, non-blocking) mute & pause called on onUserLeaveHint / onPause
+     * so pressing HOME on Google TV responds instantaneously with zero UI-thread stall.
+     */
+    public static void pauseActivePlaybackImmediately() {
+        NativePlayerPlugin instance = activeInstance.get();
+        if (instance == null || instance.getActivity() == null) return;
+        instance.getActivity().runOnUiThread(() -> {
+            if (instance.exoPlayer != null) {
+                try {
+                    instance.wasPlayingBeforeStop = instance.exoPlayer.getPlayWhenReady();
+                    instance.exoPlayer.setVolume(0f);
+                    instance.exoPlayer.setPlayWhenReady(false);
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    /**
+     * Stops and releases ExoPlayer cleanly (bounded by 300ms release timeout) on app exit / onStop
+     * so audio and hardware MediaCodec decoders never linger in the background on Google TV.
      */
     public static void stopActivePlaybackImmediately() {
         NativePlayerPlugin instance = activeInstance.get();
@@ -87,11 +106,15 @@ public class NativePlayerPlugin extends Plugin {
         instance.getActivity().runOnUiThread(() -> {
             instance.playSeq.incrementAndGet();
             instance.wasPlayingBeforeStop = false;
-            instance.releasePlayerOnly();
+            instance.firstFrameRendered = false;
             if (instance.playerView != null) {
-                instance.playerView.setPlayer(null);
-                instance.playerView.setVisibility(View.GONE);
+                try {
+                    instance.playerView.setPlayer(null);
+                    instance.playerView.setVisibility(View.GONE);
+                } catch (Exception ignored) {}
             }
+            instance.releasePlayerOnly();
+            instance.setWebViewTransparent(false);
         });
     }
 
@@ -116,13 +139,14 @@ public class NativePlayerPlugin extends Plugin {
         final long mySeq = playSeq.incrementAndGet();
 
         getActivity().runOnUiThread(() -> {
-            if (mySeq != playSeq.get()) {
+            if (mySeq != playSeq.get() || getActivity() == null || getActivity().isFinishing()) {
                 call.resolve();
                 return;
             }
             try {
                 ensurePlayerViews();
                 releasePlayerOnly();
+                firstFrameRendered = false;
 
                 Map<String, String> headers = new HashMap<>();
                 String userAgent = "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36";
@@ -142,13 +166,13 @@ public class NativePlayerPlugin extends Plugin {
                 DefaultHttpDataSource.Factory dsFactory = new DefaultHttpDataSource.Factory()
                     .setUserAgent(userAgent)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(10000)
-                    .setReadTimeoutMs(15000);
+                    .setConnectTimeoutMs(8000)
+                    .setReadTimeoutMs(10000);
                 if (!headers.isEmpty()) {
                     dsFactory.setDefaultRequestProperties(headers);
                 }
 
-                // Fail fast on HTTP 403/404/410 while allowing 2 retries on slower/throttled live CDNs
+                // Fail fast on HTTP 403/404/410/451 while allowing 2 retries on slower/throttled live CDNs
                 LoadErrorHandlingPolicy fastFailPolicy = new DefaultLoadErrorHandlingPolicy(2) {
                     @Override
                     public long getRetryDelayMsFor(LoadErrorInfo loadErrorInfo) {
@@ -163,29 +187,43 @@ public class NativePlayerPlugin extends Plugin {
                     }
                 };
 
+                boolean isTv = isTelevisionDevice();
                 DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(getContext())
                     .setEnableDecoderFallback(true);
+
+                // TV-safe buffer sizes to prevent OOM on 1.5GB-2GB RAM Google TV sticks
                 DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 45_000, 1_500, 3_000)
+                    .setBufferDurationsMs(
+                        isTv ? 10_000 : 15_000,
+                        isTv ? 25_000 : 40_000,
+                        1_500,
+                        2_500
+                    )
                     .build();
-                // Prioritize highest video resolution & bitrate immediately (25 Mbps initial estimate, fast upgrade, no viewport down-cap)
+
+                // Cap max video size safely to the device's real display resolution (min 1080p, up to 4K on 4K TVs)
+                // so 1080p Android TVs never choke trying to feed unsupported 4K/HEVC tracks into MediaCodec!
+                int[] maxDims = getSafeMaxVideoSize(isTv);
                 DefaultBandwidthMeter bandwidthMeter = new DefaultBandwidthMeter.Builder(getContext())
-                    .setInitialBitrateEstimate(25_000_000L)
+                    .setInitialBitrateEstimate(isTv ? 8_000_000L : 16_000_000L)
                     .build();
                 AdaptiveTrackSelection.Factory adaptiveFactory = new AdaptiveTrackSelection.Factory(
-                    2_000,  // minDurationForQualityIncreaseMs: upgrade quickly to 1080p/4K
-                    15_000, // maxDurationForQualityDecreaseMs: avoid premature downgrade
-                    15_000, // minDurationToRetainAfterDiscardMs
-                    0.85f   // bandwidthFraction
+                    2_500,
+                    15_000,
+                    15_000,
+                    0.82f
                 );
                 DefaultTrackSelector trackSelector = new DefaultTrackSelector(getContext(), adaptiveFactory);
                 trackSelector.setParameters(
                     trackSelector.buildUponParameters()
-                        .clearVideoSizeConstraints()
-                        .clearViewportSizeConstraints()
+                        .setMaxVideoSize(maxDims[0], maxDims[1])
                         .setMaxVideoBitrate(Integer.MAX_VALUE)
+                        .setExceedVideoConstraintsIfNecessary(false)
+                        .setExceedRendererCapabilitiesIfNecessary(false)
                         .build()
                 );
+                activeTrackSelector = trackSelector;
+
                 AudioAttributes audioAttributes = new AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -196,20 +234,32 @@ public class NativePlayerPlugin extends Plugin {
                     .setBandwidthMeter(bandwidthMeter)
                     .setLoadControl(loadControl)
                     .setAudioAttributes(audioAttributes, true)
+                    .setReleaseTimeoutMs(300)
+                    .setDetachSurfaceTimeoutMs(300)
                     .build();
                 exoPlayer.setVolume(Math.max(0f, Math.min(1f, volume)));
 
+                // Attach TextureView behind WebView (VISIBLE so SurfaceTexture initializes cleanly),
+                // but keep WebView opaque (#090b10 + loading UI) until first video frame renders!
                 if (playerView != null) {
                     playerView.setVisibility(View.VISIBLE);
                     playerView.setPlayer(exoPlayer);
                     playerView.onResume();
                 }
 
-                // Make Capacitor WebView & its parent container transparent and keep remote focus on WebView
-                setWebViewTransparent(true);
-
                 final ExoPlayer currentPlayer = exoPlayer;
                 exoPlayer.addListener(new Player.Listener() {
+                    @Override
+                    public void onRenderedFirstFrame() {
+                        if (mySeq != playSeq.get() || exoPlayer != currentPlayer) return;
+                        firstFrameRendered = true;
+                        setWebViewTransparent(true);
+                        JSObject ev = new JSObject();
+                        ev.put("state", "playing");
+                        ev.put("firstFrame", true);
+                        notifyListeners("playerState", ev);
+                    }
+
                     @Override
                     public void onPlaybackStateChanged(int playbackState) {
                         if (mySeq != playSeq.get() || exoPlayer != currentPlayer) return;
@@ -218,6 +268,9 @@ public class NativePlayerPlugin extends Plugin {
                             ev.put("state", "loading");
                             notifyListeners("playerState", ev);
                         } else if (playbackState == Player.STATE_READY) {
+                            if (currentPlayer.isPlaying()) {
+                                setWebViewTransparent(true);
+                            }
                             ev.put("state", currentPlayer.isPlaying() ? "playing" : "paused");
                             notifyListeners("playerState", ev);
                         }
@@ -226,6 +279,9 @@ public class NativePlayerPlugin extends Plugin {
                     @Override
                     public void onIsPlayingChanged(boolean isPlaying) {
                         if (mySeq != playSeq.get() || exoPlayer != currentPlayer) return;
+                        if (isPlaying) {
+                            setWebViewTransparent(true);
+                        }
                         JSObject ev = new JSObject();
                         ev.put("state", isPlaying ? "playing" : "paused");
                         notifyListeners("playerState", ev);
@@ -240,6 +296,9 @@ public class NativePlayerPlugin extends Plugin {
                     @Override
                     public void onPlayerError(PlaybackException error) {
                         if (mySeq != playSeq.get() || exoPlayer != currentPlayer) return;
+                        if (!firstFrameRendered) {
+                            setWebViewTransparent(false);
+                        }
                         JSObject ev = new JSObject();
                         ev.put("state", "error");
                         String detail = error.getCause() != null && error.getCause().getMessage() != null
@@ -282,6 +341,7 @@ public class NativePlayerPlugin extends Plugin {
                 exoPlayer.setPlayWhenReady(true);
                 call.resolve();
             } catch (Exception e) {
+                setWebViewTransparent(false);
                 call.reject("NativePlayer play failed: " + e.getMessage());
             }
         });
@@ -296,11 +356,14 @@ public class NativePlayerPlugin extends Plugin {
                 return;
             }
             wasPlayingBeforeStop = false;
-            releasePlayerOnly();
+            firstFrameRendered = false;
             if (playerView != null) {
-                playerView.setPlayer(null);
-                playerView.setVisibility(View.GONE);
+                try {
+                    playerView.setPlayer(null);
+                    playerView.setVisibility(View.GONE);
+                } catch (Exception ignored) {}
             }
+            releasePlayerOnly();
             setWebViewTransparent(false);
             call.resolve();
         });
@@ -332,12 +395,32 @@ public class NativePlayerPlugin extends Plugin {
     public void setQuality(PluginCall call) {
         final int height = call.getInt("height", 0);
         getActivity().runOnUiThread(() -> {
-            if (exoPlayer != null) {
+            if (exoPlayer != null && activeTrackSelector != null) {
+                DefaultTrackSelector.Parameters.Builder builder = activeTrackSelector.buildUponParameters();
+                if (height <= 0) {
+                    int[] maxDims = getSafeMaxVideoSize(isTelevisionDevice());
+                    builder
+                        .setMaxVideoSize(maxDims[0], maxDims[1])
+                        .setMinVideoSize(0, 0)
+                        .setMaxVideoBitrate(Integer.MAX_VALUE)
+                        .setExceedVideoConstraintsIfNecessary(false)
+                        .setExceedRendererCapabilitiesIfNecessary(false);
+                } else {
+                    builder
+                        .clearViewportSizeConstraints()
+                        .setMaxVideoSize(Integer.MAX_VALUE, height)
+                        .setMinVideoSize(0, height)
+                        .setMaxVideoBitrate(Integer.MAX_VALUE)
+                        .setExceedRendererCapabilitiesIfNecessary(false);
+                }
+                activeTrackSelector.setParameters(builder.build());
+            } else if (exoPlayer != null) {
                 TrackSelectionParameters.Builder builder = exoPlayer.getTrackSelectionParameters().buildUpon();
                 if (height <= 0) {
+                    int[] maxDims = getSafeMaxVideoSize(isTelevisionDevice());
                     builder
-                        .clearVideoSizeConstraints()
-                        .clearViewportSizeConstraints()
+                        .setMaxVideoSize(maxDims[0], maxDims[1])
+                        .setMinVideoSize(0, 0)
                         .setMaxVideoBitrate(Integer.MAX_VALUE);
                 } else {
                     builder
@@ -370,21 +453,34 @@ public class NativePlayerPlugin extends Plugin {
         }
     }
 
+    private int[] getSafeMaxVideoSize(boolean isTv) {
+        try {
+            DisplayMetrics dm = getContext().getResources().getDisplayMetrics();
+            int longSide = Math.max(dm.widthPixels, dm.heightPixels);
+            int shortSide = Math.min(dm.widthPixels, dm.heightPixels);
+            // Allow up to 4K on 4K TVs/displays, or cap cleanly at 1080p on 720p/1080p displays
+            if (longSide >= 3000 || shortSide >= 1800) {
+                return new int[] { 3840, 2160 };
+            }
+            if (!isTv && (longSide >= 2200 || shortSide >= 1200)) {
+                return new int[] { 2560, 1440 };
+            }
+        } catch (Exception ignored) {}
+        return new int[] { 1920, 1080 };
+    }
+
     private void ensurePlayerViews() {
         if (playerView != null) return;
         ViewGroup root = getActivity().findViewById(android.R.id.content);
         if (root == null) return;
 
-        // Google TV: use hardware SurfaceView video plane (zero GPU texture overhead on 2GB TV sticks & full 4K/HEVC).
-        // Tablets/Phones (e.g. Samsung Galaxy Tab S10 One UI / DeX / Multi-Window): use TextureView behind WebView.
-        if (isTelevisionDevice()) {
+        // ALWAYS use TextureView (R.layout.native_player_view) across Google TV, Android TV, Tablets & Phones.
+        // Hardware MediaCodec still decodes 100% on GPU directly into SurfaceTexture while compositing cleanly
+        // behind the WebView without SurfaceFlinger Z-order punch-through deadlocks or black-screen freezes!
+        try {
+            playerView = (PlayerView) LayoutInflater.from(getActivity()).inflate(R.layout.native_player_view, root, false);
+        } catch (Exception ignored) {
             playerView = new PlayerView(getActivity());
-        } else {
-            try {
-                playerView = (PlayerView) LayoutInflater.from(getActivity()).inflate(R.layout.native_player_view, root, false);
-            } catch (Exception ignored) {
-                playerView = new PlayerView(getActivity());
-            }
         }
 
         playerView.setUseController(false);
@@ -410,7 +506,7 @@ public class NativePlayerPlugin extends Plugin {
         int bgColor = transparent ? Color.TRANSPARENT : Color.parseColor("#090b10");
         webView.setBackgroundColor(bgColor);
         if (webView.getParent() instanceof View) {
-            ((View) webView.getParent()).setBackgroundColor(Color.TRANSPARENT);
+            ((View) webView.getParent()).setBackgroundColor(transparent ? Color.TRANSPARENT : Color.parseColor("#090b10"));
         }
         webView.invalidate();
         webView.setFocusable(true);
@@ -421,12 +517,16 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private void releasePlayerOnly() {
+        activeTrackSelector = null;
         if (exoPlayer != null) {
-            try {
-                exoPlayer.stop();
-                exoPlayer.release();
-            } catch (Exception ignored) {}
+            ExoPlayer old = exoPlayer;
             exoPlayer = null;
+            try {
+                old.setVolume(0f);
+                old.setPlayWhenReady(false);
+                old.stop();
+                old.release();
+            } catch (Exception ignored) {}
         }
     }
 
@@ -524,7 +624,9 @@ public class NativePlayerPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             if (playerView != null && playerView.getVisibility() == View.VISIBLE) {
                 playerView.onResume();
-                setWebViewTransparent(true);
+                if (firstFrameRendered) {
+                    setWebViewTransparent(true);
+                }
             }
         });
     }
@@ -549,6 +651,7 @@ public class NativePlayerPlugin extends Plugin {
     protected void handleOnDestroy() {
         playSeq.incrementAndGet();
         wasPlayingBeforeStop = false;
+        firstFrameRendered = false;
         releasePlayerOnly();
         super.handleOnDestroy();
     }

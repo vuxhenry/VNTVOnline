@@ -48,7 +48,9 @@ export async function resolveStreamSource(source: StreamSource, signal?: AbortSi
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded'
       },
-      data: body
+      data: body,
+      connectTimeout: 8000,
+      readTimeout: 10000
     });
     json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
   } else {
@@ -157,7 +159,7 @@ function normalizeRemoteCategory(group: string, title: string, fallbackCategory?
 
 async function fetchTextResilient(url: string): Promise<string> {
   if (Capacitor.isNativePlatform()) {
-    const res = await CapacitorHttp.get({ url });
+    const res = await CapacitorHttp.get({ url, connectTimeout: 8000, readTimeout: 10000 });
     return typeof res.data === 'string' ? res.data : String(res.data || '');
   }
   try {

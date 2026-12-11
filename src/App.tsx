@@ -144,16 +144,29 @@ export function App() {
   const [device] = useState(() => detectDeviceFormFactor());
   const isTvOrTablet = device === 'tv' || device === 'tablet';
 
+  // Apply TV GPU optimization class (disables expensive backdrop-filter blur on low-RAM Android TV WebViews)
+  useEffect(() => {
+    if (device === 'tv') {
+      document.documentElement.classList.add('device-tv');
+    } else {
+      document.documentElement.classList.remove('device-tv');
+    }
+    return () => {
+      document.documentElement.classList.remove('device-tv');
+    };
+  }, [device]);
+
   // Google TV & Tablet start directly in Fullscreen TV mode with Left Channel Drawer closed
   const [fullscreenTvMode, setFullscreenTvMode] = useState<boolean>(isTvOrTablet);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState<boolean>(false);
   const [hudVisible, setHudVisible] = useState<boolean>(!isTvOrTablet);
   const [hudCommand, setHudCommand] = useState<{ action: 'show' | 'hide' | 'toggle'; seq: number } | null>(null);
 
-  // Base channels: restore Cloud Catalog cache if present, else bundled verified channels.json (strictly sorted)
-  const [baseChannels, setBaseChannels] = useState<Channel[]>(() =>
-    sortChannelsByCategory(loadCachedCloudChannels() || catalog.channels)
-  );
+  // Base channels: parse & sort ONCE on startup (no triple synchronous re-sorting on Android TV launch!)
+  const [baseChannels, setBaseChannels] = useState<Channel[]>(() => {
+    const cached = loadCachedCloudChannels();
+    return cached && cached.length > 0 ? cached : sortChannelsByCategory(catalog.channels);
+  });
   const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>(() =>
     loadJson<CustomPlaylist[]>(STORAGE_CUSTOM_PL_KEY, [])
   );
@@ -195,12 +208,10 @@ export function App() {
   const numTimerRef = useRef<number | null>(null);
   const exitHintTimerRef = useRef<number | null>(null);
 
-  // Unified single full channel list — pinned favorites at top, built-in channels sorted canonically, user-added custom playlists appended at the END
+  // Unified single full channel list — baseChannels is already canonically sorted!
   const channels = useMemo(() => {
     const favSet = new Set(favorites);
-    const visibleBase = sortChannelsByCategory(
-      baseChannels.filter((ch) => !isAdultChannel(ch) || adultUnlocked)
-    );
+    const visibleBase = baseChannels.filter((ch) => !isAdultChannel(ch) || adultUnlocked);
     const visibleCustom = customPlaylists
       .filter((pl) => !pl.isPrivate || adultUnlocked)
       .flatMap((pl) => pl.channels)
@@ -217,15 +228,15 @@ export function App() {
     }));
   }, [baseChannels, customPlaylists, adultUnlocked, favorites]);
 
-  // Primary channel: strictly restore last watched channel, or default to VTV1
+  // Primary channel: strictly restore last watched channel, or default to VTV1 (reuses baseChannels without re-parsing JSON)
   const [primaryChannelId, setPrimaryChannelId] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_LAST_KEY);
-      if (saved && (loadCachedCloudChannels() || catalog.channels).some((c) => c.id === saved && !isAdultChannel(c))) {
+      if (saved && baseChannels.some((c) => c.id === saved && !isAdultChannel(c))) {
         return saved;
       }
     } catch {}
-    return findDefaultVtv1(catalog.channels)?.id ?? '';
+    return findDefaultVtv1(baseChannels)?.id ?? '';
   });
   const [previousChannelId, setPreviousChannelId] = useState<string>('');
   const [primarySourceIndex, setPrimarySourceIndex] = useState<number>(0);
@@ -275,7 +286,7 @@ export function App() {
     [channels, secondaryChannelId, primaryChannel?.id]
   );
 
-  // Background EPG loader + 60s clock ticker (#1)
+  // Background EPG loader + 60s clock ticker — deferred after startup so TV video starts immediately with 0 stutter
   useEffect(() => {
     let cancelled = false;
     const loadEpg = async () => {
@@ -284,15 +295,19 @@ export function App() {
         if (!cancelled) setEpgStore(store);
       } catch {}
     };
-    void loadEpg();
+    const initialDelayMs = device === 'tv' ? 10000 : 3000;
+    const initialTimer = window.setTimeout(() => {
+      if (!cancelled) void loadEpg();
+    }, initialDelayMs);
     const clock = window.setInterval(() => setNowMs(Date.now()), 60000);
     const refresh = window.setInterval(() => void loadEpg(), 30 * 60 * 1000);
     return () => {
       cancelled = true;
+      window.clearTimeout(initialTimer);
       window.clearInterval(clock);
       window.clearInterval(refresh);
     };
-  }, []);
+  }, [device]);
 
   // Notify native Android TV MainActivity whenever an overlay is open so remote BACK closes it instead of exiting app
   useEffect(() => {
@@ -367,7 +382,7 @@ export function App() {
           }
         }
       })();
-    }, 700);
+    }, 5000);
 
     return () => {
       cancelled = true;
@@ -705,7 +720,7 @@ export function App() {
           // Silent on startup if offline / unreachable
         }
       })();
-    }, 2600);
+    }, 15000);
 
     return () => {
       cancelled = true;

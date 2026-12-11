@@ -25,6 +25,12 @@ html.native-exo-active #root {
   background-color: transparent !important;
 }
 
+/* Disable GPU-heavy backdrop blur filters on Android TV / Google TV WebViews to prevent compositor freezes */
+html.device-tv * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 /* Crisp focus ring for Android TV D-Pad & keyboard navigation */
 .tv-focus:focus-visible {
   outline: 2.5px solid #fb7185;

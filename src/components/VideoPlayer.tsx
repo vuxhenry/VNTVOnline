@@ -136,6 +136,7 @@ export function VideoPlayer({
   const [proxyState, setProxyState] = useState<{ key: string; enabled: boolean }>({ key: '', enabled: false });
   const [nativeActive, setNativeActive] = useState(false);
   const nativeActiveRef = useRef(false);
+  const nativeEngineRunningRef = useRef(false);
   const playbackSeqRef = useRef(0);
   const engineCleanupChainRef = useRef<Promise<void>>(Promise.resolve());
   const triedSourcesRef = useRef<Set<number>>(new Set());
@@ -446,7 +447,8 @@ export function VideoPlayer({
   }, []);
 
   const stopNativePlayer = useCallback(async () => {
-    if (!nativeActiveRef.current && !useNativeExo) return;
+    if (!nativeActiveRef.current && !nativeEngineRunningRef.current && !useNativeExo) return;
+    nativeEngineRunningRef.current = false;
     setNativeActiveState(false);
     try {
       await NativePlayer.stop();
@@ -504,7 +506,28 @@ export function VideoPlayer({
     [channel, sourceIndex, onSelectSource, forceProxy, streamKey, activeSource, findNextBestUntriedSource]
   );
 
+  const tryFallbackOrFailRef = useRef(tryFallbackOrFail);
+  tryFallbackOrFailRef.current = tryFallbackOrFail;
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
+  const activeSourceRef = useRef(activeSource);
+  activeSourceRef.current = activeSource;
+
+  // Resume native playback cleanly if Google TV stopped ExoPlayer while backgrounded via HOME
+  useEffect(() => {
+    if (!shouldUseNativeExo) return;
+    const onAppResumed = () => {
+      nativeEngineRunningRef.current = false;
+      setNativeActiveState(false);
+      setRetryToken((t) => t + 1);
+    };
+    window.addEventListener('vntv-app-resumed', onAppResumed);
+    return () => window.removeEventListener('vntv-app-resumed', onAppResumed);
+  }, [shouldUseNativeExo, setNativeActiveState]);
+
   // Main stream loader (supports Native Media3 ExoPlayer, dynamic Shaka Player, dynamic hls.js, native audio)
+  const activeSourceUrl = activeSource?.url ?? '';
+  const activeSourceApiBody = activeSource?.apiBody ?? '';
   useEffect(() => {
     if (!channel || !activeSource) return;
 
@@ -516,36 +539,10 @@ export function VideoPlayer({
 
     const startPlayback = async () => {
       await cleanupWebEngines(true);
-      if (!shouldUseNativeExo && nativeActiveRef.current) {
+      if (!shouldUseNativeExo && (nativeActiveRef.current || nativeEngineRunningRef.current)) {
         await stopNativePlayer();
       }
       if (cancelled || playbackSeqRef.current !== mySeq) return;
-
-      // Auto-select the highest-quality playable source on channel entry (respecting manual user selection)
-      if (
-        channel.sources.length > 1 &&
-        !isRadio &&
-        autoCheckedChannelRef.current !== channel.id &&
-        manualSourceChannelRef.current !== channel.id &&
-        triedSourcesRef.current.size === 0
-      ) {
-        autoCheckedChannelRef.current = channel.id;
-        setErrorMsg('');
-        setStatus('resolving');
-        const bestIdx = await pickBestSourceIndex(channel, {
-          probeMissing: true,
-          signal: abortCtrl.signal
-        });
-        if (cancelled || playbackSeqRef.current !== mySeq) return;
-        if (bestIdx !== sourceIndex) {
-          onSelectSource(bestIdx);
-          return;
-        }
-      }
-
-      setErrorMsg('');
-      setStatus(activeSource.type === 'vieon-api' ? 'resolving' : 'loading');
-      revealHud(fillScreen ? 4000 : 4500, false);
 
       const clearWatchdog = () => {
         if (loadTimerRef.current) {
@@ -561,14 +558,43 @@ export function VideoPlayer({
         return findNextBestUntriedSource(channel, nextTried) >= 0;
       };
 
+      // Always show visible loading UI immediately (never blank black screen!) and arm watchdog BEFORE probing
+      setErrorMsg('');
+      setStatus(activeSource.type === 'vieon-api' ? 'resolving' : 'loading');
+      revealHud(fillScreen ? 4000 : 4500, false);
+
       loadTimerRef.current = window.setTimeout(() => {
         if (!cancelled) {
-          if (nativeActiveRef.current && !hasMoreUntriedSources()) {
+          if ((nativeActiveRef.current || nativeEngineRunningRef.current) && !hasMoreUntriedSources()) {
             void stopNativePlayer();
           }
-          tryFallbackOrFail('Hết thời gian kết nối tới máy chủ phát.', !nativeActiveRef.current);
+          tryFallbackOrFailRef.current('Hết thời gian kết nối tới máy chủ phát.', !nativeEngineRunningRef.current);
         }
-      }, 20000);
+      }, 15000);
+
+      // Auto-select the highest-quality playable source on channel entry (hard-capped at 1.8s so TV never stalls)
+      if (
+        channel.sources.length > 1 &&
+        !isRadio &&
+        autoCheckedChannelRef.current !== channel.id &&
+        manualSourceChannelRef.current !== channel.id &&
+        triedSourcesRef.current.size === 0
+      ) {
+        autoCheckedChannelRef.current = channel.id;
+        const bestIdx = await Promise.race<number>([
+          pickBestSourceIndex(channel, {
+            probeMissing: true,
+            signal: abortCtrl.signal
+          }).catch(() => sourceIndex),
+          new Promise<number>((resolve) => window.setTimeout(() => resolve(sourceIndex), 1800))
+        ]);
+        if (cancelled || playbackSeqRef.current !== mySeq) return;
+        if (bestIdx !== sourceIndex) {
+          clearWatchdog();
+          onSelectSource(bestIdx);
+          return;
+        }
+      }
 
       try {
         const resolved = await resolveStreamSource(activeSource, abortCtrl.signal);
@@ -579,12 +605,14 @@ export function VideoPlayer({
           try {
             const avail = await NativePlayer.isAvailable();
             if (avail?.available && !cancelled) {
-              setNativeActiveState(true);
+              nativeEngineRunningRef.current = true;
+              // Keep WebView opaque (#090b10 + loading card) until ExoPlayer actually starts rendering frames!
               exoStateSub = await NativePlayer.addListener('playerState', (ev) => {
                 if (cancelled) return;
                 if (ev.state === 'playing') {
                   clearWatchdog();
                   clearSourceUnhealthy(activeSource);
+                  setNativeActiveState(true);
                   setStatus('playing');
                   setIsPlaying(true);
                   setStatusNote('');
@@ -599,7 +627,7 @@ export function VideoPlayer({
                   if (!hasMoreUntriedSources()) {
                     void stopNativePlayer();
                   }
-                  tryFallbackOrFail(ev.message || 'Lỗi ExoPlayer native', false);
+                  tryFallbackOrFailRef.current(ev.message || 'Lỗi ExoPlayer native', false);
                 }
               });
               exoQualSub = await NativePlayer.addListener('qualitiesChanged', (ev) => {
@@ -667,7 +695,7 @@ export function VideoPlayer({
         if (resolved.type === 'dash' || resolved.clearKeys) {
           if (resolved.clearKeys && !window.isSecureContext) {
             clearWatchdog();
-            tryFallbackOrFail(
+            tryFallbackOrFailRef.current(
               'Kênh mã hóa ClearKey DRM cần mở qua http://localhost, HTTPS hoặc ứng dụng APK Android/TV.',
               false
             );
@@ -730,7 +758,7 @@ export function VideoPlayer({
             if (!cancelled) {
               clearWatchdog();
               const isNetErr = detail?.category === 1;
-              tryFallbackOrFail(`Lỗi phát DASH/DRM (mã ${detail?.code ?? '?'})`, isNetErr);
+              tryFallbackOrFailRef.current(`Lỗi phát DASH/DRM (mã ${detail?.code ?? '?'})`, isNetErr);
             }
           });
 
@@ -878,7 +906,7 @@ export function VideoPlayer({
               } else {
                 clearWatchdog();
                 const isNet = data.type === Hls.ErrorTypes.NETWORK_ERROR;
-                tryFallbackOrFail(`Nguồn HLS lỗi (${data.details})`, isNet);
+                tryFallbackOrFailRef.current(`Nguồn HLS lỗi (${data.details})`, isNet);
               }
             });
 
@@ -895,7 +923,7 @@ export function VideoPlayer({
             video.onerror = () => {
               if (!cancelled) {
                 clearWatchdog();
-                tryFallbackOrFail('Không thể phát nguồn HLS gốc.', true);
+                tryFallbackOrFailRef.current('Không thể phát nguồn HLS gốc.', true);
               }
             };
             return;
@@ -910,16 +938,16 @@ export function VideoPlayer({
         video.onerror = () => {
           if (!cancelled) {
             clearWatchdog();
-            tryFallbackOrFail('Không thể phát luồng trực tiếp.', false);
+            tryFallbackOrFailRef.current('Không thể phát luồng trực tiếp.', false);
           }
         };
       } catch (err) {
         if (!cancelled) {
-          if (nativeActiveRef.current) {
+          if (nativeActiveRef.current || nativeEngineRunningRef.current) {
             await stopNativePlayer();
           }
           const msg = err instanceof Error ? err.message : 'Lỗi kết nối luồng phát';
-          tryFallbackOrFail(msg, true);
+          tryFallbackOrFailRef.current(msg, true);
         }
       }
     };
@@ -936,7 +964,7 @@ export function VideoPlayer({
       void cleanupWebEngines(!isSuperseding);
       // Only stop Native ExoPlayer if this effect is unmounting / not immediately superseded by a newer playback effect
       queueMicrotask(() => {
-        if (playbackSeqRef.current === mySeq && nativeActiveRef.current) {
+        if (playbackSeqRef.current === mySeq && (nativeActiveRef.current || nativeEngineRunningRef.current)) {
           void stopNativePlayer();
         }
       });
@@ -944,6 +972,8 @@ export function VideoPlayer({
   }, [
     channel?.id,
     sourceIndex,
+    activeSourceUrl,
+    activeSourceApiBody,
     retryToken,
     forceProxy,
     shouldUseNativeExo,
@@ -951,7 +981,6 @@ export function VideoPlayer({
     stopNativePlayer,
     setNativeActiveState,
     revealHud,
-    tryFallbackOrFail,
     findNextBestUntriedSource,
     onSelectSource,
     isRadio
@@ -1213,7 +1242,7 @@ export function VideoPlayer({
 
       {/* Loading / Resolving Overlay */}
       {(status === 'loading' || status === 'resolving') && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 backdrop-blur-[2px] z-10 pointer-events-none px-4 text-center">
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#090b10]/85 z-10 pointer-events-none px-4 text-center">
           <Loader2 className={`${compact ? 'w-8 h-8' : 'w-11 h-11'} text-rose-500 animate-spin mb-2`} />
           <p className={`${compact ? 'text-xs' : 'text-sm'} font-medium text-white`}>
             {status === 'resolving' ? 'Đang lấy luồng trực tiếp...' : `Đang tải ${channel?.title}...`}
@@ -1222,6 +1251,11 @@ export function VideoPlayer({
             <p className="text-[11px] text-slate-400 mt-0.5">
               {activeSource.label}
               {formatSourceQualityTag(activeSource) ? ` · ${formatSourceQualityTag(activeSource)}` : ''}
+            </p>
+          )}
+          {fillScreen && !compact && (
+            <p className="text-[11px] text-slate-400/90 mt-2.5">
+              OK: Danh sách kênh · ↑↓: Chuyển kênh · Quay lại 2 lần / Exit: Thoát
             </p>
           )}
           {statusNote && (

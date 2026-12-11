@@ -1,8 +1,11 @@
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 import type { Channel, ChannelEpg, EpgProgram } from '../types';
 import { buildProxyUrl } from './streamResolver';
 
 export type EpgStore = Map<string, EpgProgram[]>;
+
+const MAX_EPG_XML_CHARS = 12_000_000; // Guard against OOM on 1.5GB-2GB RAM Google TV sticks
+const EPG_FETCH_TIMEOUT_MS = 12_000;
 
 function normalizeEpgKey(raw: string): string {
   return raw
@@ -48,29 +51,45 @@ async function gunzipToString(buffer: ArrayBuffer): Promise<string> {
   return new TextDecoder('utf-8').decode(buffer);
 }
 
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: ctrl.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, 0));
+}
+
 /**
- * Loads and parses XMLTV EPG (gzipped or plain XML), keeping only programs within [-2h, +8h] of now
- * to stay fast and light on Android TV & Tablet RAM.
+ * Loads and parses XMLTV EPG (gzipped or plain XML), keeping only programs within [-2h, +8h] of now.
+ * Uses chunked async yielding so the main thread and Google TV remote D-Pad never freeze.
  */
 export async function fetchEpgStore(epgUrl: string): Promise<EpgStore> {
   let xmlText = '';
-
   const isGz = epgUrl.toLowerCase().endsWith('.gz');
 
   if (Capacitor.isNativePlatform()) {
-    const res = await fetch(buildProxyUrl(epgUrl));
+    const res = await fetchWithTimeout(buildProxyUrl(epgUrl), EPG_FETCH_TIMEOUT_MS);
     if (!res.ok) throw new Error(`EPG HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
+    if (buf.byteLength > 8_000_000) {
+      throw new Error('EPG payload too large for low-RAM TV');
+    }
     const bytes = new Uint8Array(buf);
     const looksGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
     xmlText = looksGzip || isGz ? await gunzipToString(buf) : new TextDecoder('utf-8').decode(buf);
   } else {
     let res: Response;
     try {
-      res = await fetch(epgUrl);
+      res = await fetchWithTimeout(epgUrl, EPG_FETCH_TIMEOUT_MS);
       if (!res.ok) throw new Error('direct failed');
     } catch {
-      res = await fetch(buildProxyUrl(epgUrl));
+      res = await fetchWithTimeout(buildProxyUrl(epgUrl), EPG_FETCH_TIMEOUT_MS);
     }
     if (!res.ok) throw new Error(`EPG HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
@@ -79,16 +98,25 @@ export async function fetchEpgStore(epgUrl: string): Promise<EpgStore> {
     xmlText = looksGzip ? await gunzipToString(buf) : new TextDecoder('utf-8').decode(buf);
   }
 
+  if (xmlText.length > MAX_EPG_XML_CHARS) {
+    xmlText = xmlText.slice(0, MAX_EPG_XML_CHARS);
+  }
+
   const store: EpgStore = new Map();
   const now = Date.now();
   const minTime = now - 2 * 3600 * 1000;
   const maxTime = now + 8 * 3600 * 1000;
 
-  // Fast regex scan over <programme ...> blocks (much faster than DOMParser on 5MB+ XMLTV)
+  // Non-blocking chunked regex scan over <programme ...> blocks
   const progRe = /<programme\s+([^>]+)>([\s\S]*?)<\/programme>/g;
   let match: RegExpExecArray | null;
+  let iter = 0;
 
   while ((match = progRe.exec(xmlText)) !== null) {
+    if (++iter % 350 === 0) {
+      await yieldToMainThread();
+    }
+
     const attrs = match[1];
     const inner = match[2];
 
@@ -125,8 +153,6 @@ export async function fetchEpgStore(epgUrl: string): Promise<EpgStore> {
     list.sort((a, b) => a.startMs - b.startMs);
   }
 
-  // Avoid unused import lint on CapacitorHttp if only fetch is used
-  void CapacitorHttp;
   return store;
 }
 
