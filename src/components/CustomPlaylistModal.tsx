@@ -5,7 +5,6 @@ import {
   CloudDownload,
   Cpu,
   Delete,
-  Download,
   Keyboard,
   Link2,
   Loader2,
@@ -15,7 +14,6 @@ import {
   Settings,
   Trash2,
   Unlock,
-  Upload,
   X
 } from 'lucide-react';
 import type { CustomPlaylist } from '../types';
@@ -27,11 +25,9 @@ import {
   getInstalledAppVersion,
   getUpdateManifestUrl,
   isNativeAndroidUpdaterSupported,
-  saveUpdateManifestUrl,
   type UpdateInfo,
   type UpdateProgressEvent
 } from '../utils/updateChecker';
-import { getSavedCloudCatalogUrl, saveCloudCatalogUrl } from '../utils/cloudCatalog';
 import { isNativeExoPlayerSupported } from '../utils/nativePlayer';
 
 interface CustomPlaylistModalProps {
@@ -51,14 +47,11 @@ interface CustomPlaylistModalProps {
   onDeletePlaylist: (id: string) => void;
   onToggleUnlockPrivate: (pin: string) => boolean;
   onUpdatePin: (newPin: string) => void;
-  onSyncCloudCatalog: (url: string) => Promise<number>;
-  onExportBackup: () => void;
-  onImportBackup: (jsonText: string) => void;
 }
 
 const PIN_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'DEL', '0', 'OK'] as const;
 
-type VirtualKeyboardTarget = 'm3u-name' | 'm3u-url' | 'cloud-url' | 'update-url';
+type VirtualKeyboardTarget = 'm3u-name' | 'm3u-url';
 
 const VK_CHAR_ROWS: string[][] = [
   ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
@@ -71,9 +64,7 @@ const VK_SHORTCUT_ROW: string[] = ['https://', 'http://', '.m3u', '.m3u8', '.jso
 
 const VK_LABELS: Record<VirtualKeyboardTarget, string> = {
   'm3u-name': 'Tên nguồn kênh',
-  'm3u-url': 'Đường dẫn Playlist (.m3u / .m3u8)',
-  'cloud-url': 'URL Cloud Catalog JSON',
-  'update-url': 'URL version.json cập nhật'
+  'm3u-url': 'Đường dẫn Playlist (.m3u / .m3u8)'
 };
 
 export function CustomPlaylistModal({
@@ -92,14 +83,10 @@ export function CustomPlaylistModal({
   onAddPlaylist,
   onDeletePlaylist,
   onToggleUnlockPrivate,
-  onUpdatePin,
-  onSyncCloudCatalog,
-  onExportBackup,
-  onImportBackup
+  onUpdatePin
 }: CustomPlaylistModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   const vkPanelRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const isTvDevice = detectDeviceFormFactor() === 'tv';
 
   const [tab, setTab] = useState<'m3u' | 'system'>('m3u');
@@ -118,9 +105,7 @@ export function CustomPlaylistModal({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Cloud Catalog & In-App Update state
-  const [cloudUrl, setCloudUrl] = useState(() => getSavedCloudCatalogUrl());
-  const [updateUrl, setUpdateUrl] = useState(() => getUpdateManifestUrl());
+  // In-App Update state
   const [installedVersion, setInstalledVersion] = useState<string>(APP_VERSION);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -436,10 +421,7 @@ export function CustomPlaylistModal({
             return;
           }
 
-          if (
-            isTvDevice &&
-            (inputId === 'm3u-name' || inputId === 'm3u-url' || inputId === 'cloud-url' || inputId === 'update-url')
-          ) {
+          if (isTvDevice && (inputId === 'm3u-name' || inputId === 'm3u-url')) {
             // On Google TV open the built-in D-Pad Virtual Keyboard (with option to also pop up Gboard IME)
             openVirtualKeyboard(inputId);
             return;
@@ -543,32 +525,12 @@ export function CustomPlaylistModal({
     }
   };
 
-  const handleCloudSync = async () => {
-    exitInputEdit(true);
-    setError('');
-    setNotice('');
-    saveCloudCatalogUrl(cloudUrl);
-    if (!cloudUrl.trim()) {
-      setNotice('Đã xóa URL Cloud Catalog tùy chỉnh.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const count = await onSyncCloudCatalog(cloudUrl.trim());
-      setNotice(`Đồng bộ Cloud Catalog thành công: ${count} kênh hoạt động.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Lỗi tải Cloud Catalog.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleManualRemoteSync = async () => {
     setError('');
     setNotice('');
     try {
       await onSyncRemoteNow();
-      setNotice('Đã cập nhật danh sách kênh mới nhất từ internet.');
+      setNotice('Đã cập nhật danh sách kênh mới nhất từ Cloud & internet.');
     } catch {
       setError('Không thể cập nhật danh sách kênh từ internet.');
     }
@@ -601,14 +563,14 @@ export function CustomPlaylistModal({
     setError('');
     setNotice('');
     setUpdateProgress(null);
-    saveUpdateManifestUrl(updateUrl);
-    if (!updateUrl.trim()) {
+    const manifestUrl = getUpdateManifestUrl().trim();
+    if (!manifestUrl) {
       setNotice(`Bạn đang dùng VNTVOnline phiên bản mới nhất v${installedVersion}.`);
       return;
     }
     setCheckingUpdate(true);
     try {
-      const info = await checkAppUpdate(updateUrl.trim());
+      const info = await checkAppUpdate(manifestUrl);
       setUpdateInfo(info);
       if (!info.hasUpdate) {
         setNotice(`Bạn đang dùng phiên bản mới nhất (v${info.currentVersion}).`);
@@ -621,21 +583,6 @@ export function CustomPlaylistModal({
     } finally {
       setCheckingUpdate(false);
     }
-  };
-
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        onImportBackup(String(reader.result || ''));
-        setNotice('Đã khôi phục cấu hình yêu thích & nguồn M3U thành công.');
-      } catch {
-        setError('Tệp sao lưu JSON không hợp lệ.');
-      }
-    };
-    reader.readAsText(file);
   };
 
   const renderInlinePinPad = (target: 'unlock' | 'change') => (
@@ -684,16 +631,12 @@ export function CustomPlaylistModal({
 
   const getVkValue = (target: VirtualKeyboardTarget): string => {
     if (target === 'm3u-name') return name;
-    if (target === 'm3u-url') return url;
-    if (target === 'cloud-url') return cloudUrl;
-    return updateUrl;
+    return url;
   };
 
   const setVkValue = (target: VirtualKeyboardTarget, next: string) => {
     if (target === 'm3u-name') setName(next);
-    else if (target === 'm3u-url') setUrl(next);
-    else if (target === 'cloud-url') setCloudUrl(next);
-    else setUpdateUrl(next);
+    else setUrl(next);
   };
 
   const handleVkKey = (key: string) => {
@@ -1137,189 +1080,105 @@ export function CustomPlaylistModal({
             </>
           )}
 
-          {/* TAB 2: Startup Auto-Update, Cloud Catalog, ExoPlayer, App Updates & Backup */}
+          {/* TAB 2: Startup Auto-Update, Cloud Sync, ExoPlayer & App Updates */}
           {tab === 'system' && (
             <div className="space-y-4">
-              {/* Auto-sync channel list on startup */}
-              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-semibold text-white">Tự động cập nhật kênh khi khởi động</p>
-                  <p className="text-xs text-slate-400">
-                    Tự động tải và bổ sung các nguồn phát truyền hình mới nhất từ internet mỗi khi mở ứng dụng.
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    data-modal-focus="true"
-                    onClick={() => onToggleAutoSync(!autoSyncOnStartup)}
-                    className={`tv-focus px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                      autoSyncOnStartup
-                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
-                        : 'bg-white/10 border-white/15 text-slate-300'
-                    }`}
-                  >
-                    {autoSyncOnStartup ? 'Đang bật' : 'Đang tắt'}
-                  </button>
+              {/* Auto-sync channel list & Cloud Catalog */}
+              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                    <CloudDownload className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>Cập nhật danh sách kênh &amp; Cloud</span>
+                  </div>
                   <button
                     type="button"
                     data-modal-focus="true"
                     disabled={syncState === 'syncing'}
                     onClick={handleManualRemoteSync}
-                    className="tv-focus inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 text-amber-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600/80 hover:bg-sky-500 border border-sky-400/35 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {syncState === 'syncing' ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <CloudDownload className="w-3.5 h-3.5" />
                     )}
-                    <span>Cập nhật</span>
+                    <span>{syncState === 'syncing' ? 'Đang cập nhật...' : 'Cập nhật ngay'}</span>
                   </button>
                 </div>
-              </div>
 
-              {/* Native ExoPlayer (Android / Google TV only) */}
-              {isNativeExoPlayerSupported() && (
-                <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-white">Bộ giải mã Native ExoPlayer (Media3)</p>
-                    <p className="text-xs text-slate-400">
-                      Tăng tốc phần cứng 4K/50fps/HEVC trên Android TV &amp; Máy tính bảng (tự chuyển WebView khi xem 2 kênh).
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={autoSyncOnStartup}
+                  data-modal-focus="true"
+                  onClick={() => onToggleAutoSync(!autoSyncOnStartup)}
+                  className="tv-focus w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 text-left cursor-pointer select-none transition-colors"
+                >
+                  <span
+                    className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                      autoSyncOnStartup
+                        ? 'bg-emerald-600 border-emerald-400 text-white'
+                        : 'bg-white/5 border-white/25'
+                    }`}
+                  >
+                    {autoSyncOnStartup && <Check className="w-3 h-3" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white">Tự động cập nhật kênh khi khởi động</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Tự động đồng bộ danh sách kênh Cloud và các nguồn phát mới nhất từ internet mỗi khi mở ứng dụng.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    data-modal-focus="true"
-                    onClick={() => onToggleExoPlayer(!useExoPlayer)}
-                    className={`tv-focus shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                      useExoPlayer
-                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
-                        : 'bg-white/10 border-white/15 text-slate-300'
-                    }`}
-                  >
-                    {useExoPlayer ? 'Đang bật' : 'Đang tắt'}
-                  </button>
-                </div>
-              )}
-
-              {/* Cloud Catalog Auto-Update URL */}
-              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                  <CloudDownload className="w-4 h-4 text-sky-400" />
-                  <span>Cloud Catalog (Tự động cập nhật channels.json không cần cài lại APK)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="url"
-                    data-modal-focus="true"
-                    data-input-id="cloud-url"
-                    value={cloudUrl}
-                    onFocus={(e) => {
-                      if (!isTvDevice) enterInputEdit(e.currentTarget, false);
-                    }}
-                    onClick={() => {
-                      if (isTvDevice) openVirtualKeyboard('cloud-url');
-                    }}
-                    onBlur={() => {
-                      if (editingInputId === 'cloud-url') {
-                        setEditingInputId(null);
-                        window.VNTVNative?.setTextInputActive?.(false);
-                      }
-                    }}
-                    onChange={(e) => setCloudUrl(e.target.value)}
-                    placeholder="https://raw.githubusercontent.com/.../channels.json"
-                    className={`tv-focus flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border text-xs text-white placeholder:text-slate-500 ${
-                      editingInputId === 'cloud-url' || vkTarget === 'cloud-url'
-                        ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
-                        : 'border-white/10'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    data-modal-focus="true"
-                    onClick={() => openVirtualKeyboard('cloud-url')}
-                    title="Mở bàn phím ảo nhập liệu"
-                    className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-amber-300 cursor-pointer shrink-0"
-                  >
-                    <Keyboard className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    data-modal-focus="true"
-                    onClick={handleCloudSync}
-                    disabled={loading}
-                    className="tv-focus h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                  >
-                    Đồng bộ
-                  </button>
-                </div>
+                </button>
               </div>
 
               {/* In-App OTA Update Checker & Auto-Installer */}
               <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <RefreshCw className="w-4 h-4 text-amber-400" />
-                    <span>Cập nhật ứng dụng tự động (Hiện tại: v{installedVersion})</span>
+                    <RefreshCw className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>Cập nhật ứng dụng (Hiện tại: v{installedVersion})</span>
                   </div>
-                  {isNativeAndroidUpdaterSupported() && (
-                    <button
-                      type="button"
-                      data-modal-focus="true"
-                      onClick={() => onToggleAutoAppUpdate(!autoAppUpdate)}
-                      className={`tv-focus px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
-                        autoAppUpdate ? 'bg-emerald-600 text-white' : 'bg-white/10 text-slate-300'
-                      }`}
-                    >
-                      {autoAppUpdate ? 'Tự tải: BẬT' : 'Tự tải: TẮT'}
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="url"
-                    data-modal-focus="true"
-                    data-input-id="update-url"
-                    value={updateUrl}
-                    onFocus={(e) => {
-                      if (!isTvDevice) enterInputEdit(e.currentTarget, false);
-                    }}
-                    onClick={() => {
-                      if (isTvDevice) openVirtualKeyboard('update-url');
-                    }}
-                    onBlur={() => {
-                      if (editingInputId === 'update-url') {
-                        setEditingInputId(null);
-                        window.VNTVNative?.setTextInputActive?.(false);
-                      }
-                    }}
-                    onChange={(e) => setUpdateUrl(e.target.value)}
-                    placeholder="URL version.json (tùy chọn)"
-                    className={`tv-focus flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border text-xs text-white placeholder:text-slate-500 ${
-                      editingInputId === 'update-url' || vkTarget === 'update-url'
-                        ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
-                        : 'border-white/10'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    data-modal-focus="true"
-                    onClick={() => openVirtualKeyboard('update-url')}
-                    title="Mở bàn phím ảo nhập liệu"
-                    className="tv-focus h-9 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-amber-300 cursor-pointer shrink-0"
-                  >
-                    <Keyboard className="w-4 h-4" />
-                  </button>
                   <button
                     type="button"
                     data-modal-focus="true"
                     onClick={handleCheckUpdate}
                     disabled={checkingUpdate || updateProgress?.status === 'downloading'}
-                    className="tv-focus h-9 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-60 shrink-0"
                   >
-                    {checkingUpdate ? 'Đang kiểm tra...' : 'Kiểm tra'}
+                    {checkingUpdate ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    <span>{checkingUpdate ? 'Đang kiểm tra...' : 'Kiểm tra'}</span>
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={autoAppUpdate}
+                  data-modal-focus="true"
+                  onClick={() => onToggleAutoAppUpdate(!autoAppUpdate)}
+                  className="tv-focus w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 text-left cursor-pointer select-none transition-colors"
+                >
+                  <span
+                    className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                      autoAppUpdate
+                        ? 'bg-emerald-600 border-emerald-400 text-white'
+                        : 'bg-white/5 border-white/25'
+                    }`}
+                  >
+                    {autoAppUpdate && <Check className="w-3 h-3" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white">Tự động cập nhật ứng dụng khi khởi động</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Tự động kiểm tra và tải cài đặt phiên bản mới khi có bản phát hành trên Cloud.
+                    </p>
+                  </div>
+                </button>
 
                 {updateInfo?.hasUpdate && (
                   <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 space-y-2">
@@ -1370,35 +1229,35 @@ export function CustomPlaylistModal({
                 )}
               </div>
 
-              {/* Backup / Restore Favorites & Custom Playlists */}
-              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5">
-                <p className="text-xs font-semibold text-slate-300">Sao lưu &amp; Khôi phục cấu hình</p>
-                <div className="flex items-center gap-2">
+              {/* Native ExoPlayer (Android / Google TV only) */}
+              {isNativeExoPlayerSupported() && (
+                <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08]">
                   <button
                     type="button"
+                    role="checkbox"
+                    aria-checked={useExoPlayer}
                     data-modal-focus="true"
-                    onClick={onExportBackup}
-                    className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-semibold text-white cursor-pointer"
+                    onClick={() => onToggleExoPlayer(!useExoPlayer)}
+                    className="tv-focus w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 text-left cursor-pointer select-none transition-colors"
                   >
-                    <Download className="w-3.5 h-3.5 text-emerald-400" /> Xuất JSON
+                    <span
+                      className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                        useExoPlayer
+                          ? 'bg-emerald-600 border-emerald-400 text-white'
+                          : 'bg-white/5 border-white/25'
+                      }`}
+                    >
+                      {useExoPlayer && <Check className="w-3 h-3" />}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white">Bộ giải mã Native ExoPlayer (Media3)</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Tăng tốc phần cứng 4K/50fps/HEVC trên Android TV &amp; Máy tính bảng (tự chuyển WebView khi xem 2 kênh).
+                      </p>
+                    </div>
                   </button>
-                  <button
-                    type="button"
-                    data-modal-focus="true"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-semibold text-white cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-amber-400" /> Nhập JSON
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="application/json"
-                    onChange={handleImportFile}
-                    className="hidden"
-                  />
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>

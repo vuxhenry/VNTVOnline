@@ -624,8 +624,20 @@ export function App() {
     setSyncState('syncing');
     setSyncMessage('');
     try {
+      let currentBase = baseChannels;
+      const cloudUrl = getSavedCloudCatalogUrl();
+      if (cloudUrl) {
+        try {
+          const fresh = await fetchCloudCatalog(cloudUrl);
+          if (fresh.length > 0) {
+            currentBase = fresh;
+            setBaseChannels(fresh);
+          }
+        } catch {}
+      }
+
       const urls = catalog.remoteM3uUrls || [catalog.remoteM3uUrl];
-      const res = await fetchAndMergeRemoteM3Us(urls, baseChannels, catalog.remoteAdultM3uUrls || []);
+      const res = await fetchAndMergeRemoteM3Us(urls, currentBase, catalog.remoteAdultM3uUrls || []);
       setBaseChannels(res.channels);
       saveCachedCloudChannels(res.channels);
       setSyncState('done');
@@ -701,12 +713,6 @@ export function App() {
     };
     // Run once on app launch
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleSyncCloudCatalog = useCallback(async (url: string): Promise<number> => {
-    const fresh = await fetchCloudCatalog(url);
-    setBaseChannels(fresh);
-    return fresh.length;
   }, []);
 
   const handleAddCustomPlaylist = useCallback(
@@ -806,37 +812,6 @@ export function App() {
   const handleToggleExoPlayer = useCallback((enabled: boolean) => {
     setUseExoPlayer(enabled);
     setPreferNativeExoPlayer(enabled);
-  }, []);
-
-  const handleExportBackup = useCallback(() => {
-    const payload = {
-      app: 'VNTVOnline',
-      exportedAt: new Date().toISOString(),
-      favorites,
-      customPlaylists
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `vntvonline-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }, [favorites, customPlaylists]);
-
-  const handleImportBackup = useCallback((jsonText: string) => {
-    const data = JSON.parse(jsonText) as { favorites?: string[]; customPlaylists?: CustomPlaylist[] };
-    if (Array.isArray(data.favorites)) {
-      setFavorites(data.favorites);
-      try {
-        localStorage.setItem(STORAGE_FAV_KEY, JSON.stringify(data.favorites));
-      } catch {}
-    }
-    if (Array.isArray(data.customPlaylists)) {
-      setCustomPlaylists(data.customPlaylists);
-      try {
-        localStorage.setItem(STORAGE_CUSTOM_PL_KEY, JSON.stringify(data.customPlaylists));
-      } catch {}
-    }
   }, []);
 
   // Touch Gestures for Tablet & Phone (#6)
@@ -1614,9 +1589,6 @@ export function App() {
         onDeletePlaylist={handleDeleteCustomPlaylist}
         onToggleUnlockPrivate={handleToggleUnlockFromModal}
         onUpdatePin={handleSetPin}
-        onSyncCloudCatalog={handleSyncCloudCatalog}
-        onExportBackup={handleExportBackup}
-        onImportBackup={handleImportBackup}
       />
     </div>
   );

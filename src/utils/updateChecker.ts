@@ -1,7 +1,7 @@
 import { Capacitor, CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
-export const APP_VERSION = '3.0.4';
-export const APP_VERSION_CODE = 7;
+export const APP_VERSION = '3.0.5';
+export const APP_VERSION_CODE = 8;
 
 const UPDATE_URL_KEY = 'vntvonline_update_manifest_url_v2';
 const AUTO_UPDATE_KEY = 'vntvonline_auto_app_update_v1';
@@ -62,7 +62,6 @@ export function saveUpdateManifestUrl(url: string): void {
 }
 
 export function getAutoCheckAppUpdate(): boolean {
-  if (!isNativeAndroidUpdaterSupported()) return false;
   try {
     const val = localStorage.getItem(AUTO_UPDATE_KEY);
     return val === null ? true : val === 'true';
