@@ -142,7 +142,8 @@ const PIP_CORNER_CLASSES: Record<PipCorner, string> = {
 
 export function App() {
   const [device] = useState(() => detectDeviceFormFactor());
-  const isTvOrTablet = device === 'tv' || device === 'tablet';
+  const isTv = device === 'tv';
+  const isTvOrTablet = isTv || device === 'tablet';
 
   // Apply TV GPU optimization class (disables expensive backdrop-filter blur on low-RAM Android TV WebViews)
   useEffect(() => {
@@ -286,8 +287,9 @@ export function App() {
     [channels, secondaryChannelId, primaryChannel?.id]
   );
 
-  // Background EPG loader + 60s clock ticker — deferred after startup so TV video starts immediately with 0 stutter
+  // Background EPG loader + 60s clock ticker — completely skipped on Google TV / Android TV to save RAM & CPU
   useEffect(() => {
+    if (isTv) return;
     let cancelled = false;
     const loadEpg = async () => {
       try {
@@ -295,10 +297,9 @@ export function App() {
         if (!cancelled) setEpgStore(store);
       } catch {}
     };
-    const initialDelayMs = device === 'tv' ? 10000 : 3000;
     const initialTimer = window.setTimeout(() => {
       if (!cancelled) void loadEpg();
-    }, initialDelayMs);
+    }, 3000);
     const clock = window.setInterval(() => setNowMs(Date.now()), 60000);
     const refresh = window.setInterval(() => void loadEpg(), 30 * 60 * 1000);
     return () => {
@@ -307,7 +308,7 @@ export function App() {
       window.clearInterval(clock);
       window.clearInterval(refresh);
     };
-  }, [device]);
+  }, [isTv]);
 
   // Notify native Android TV MainActivity whenever an overlay is open so remote BACK closes it instead of exiting app
   useEffect(() => {
@@ -839,14 +840,15 @@ export function App() {
     onAdjustBrightness: applyBrightnessDelta
   });
 
-  // Auto-focus active channel whenever the Left Channel Drawer opens!
+  // Auto-focus active channel whenever the Left Channel Drawer opens (never steal focus from Search input)
   useEffect(() => {
     if (!leftDrawerOpen) return;
     const t = window.setTimeout(() => {
+      if (document.activeElement === searchInputRef.current) return;
       const targetId = dualMode && activeSlot === 2 ? secondaryChannel?.id : primaryChannel?.id;
       const idx = filteredChannels.findIndex((c) => c.id === targetId);
       virtualListRef.current?.focusIndex(idx >= 0 ? idx : 0);
-    }, 60);
+    }, 40);
     return () => window.clearTimeout(t);
   }, [leftDrawerOpen, dualMode, activeSlot, primaryChannel?.id, secondaryChannel?.id, filteredChannels]);
 
@@ -900,12 +902,22 @@ export function App() {
 
       if (e.key === 'ChannelUp' || e.key === 'PageUp') {
         e.preventDefault();
-        stepChannelForSlot(dualMode ? activeSlot : 1, 1, true);
+        if (leftDrawerOpen && filteredChannels.length > 0) {
+          const curIdx = virtualListRef.current?.getFocusedIndex() ?? 0;
+          virtualListRef.current?.focusIndex(Math.max(0, (curIdx >= 0 ? curIdx : 0) - 8));
+        } else {
+          stepChannelForSlot(dualMode ? activeSlot : 1, 1, true);
+        }
         return;
       }
       if (e.key === 'ChannelDown' || e.key === 'PageDown') {
         e.preventDefault();
-        stepChannelForSlot(dualMode ? activeSlot : 1, -1, true);
+        if (leftDrawerOpen && filteredChannels.length > 0) {
+          const curIdx = virtualListRef.current?.getFocusedIndex() ?? 0;
+          virtualListRef.current?.focusIndex(Math.min(filteredChannels.length - 1, (curIdx >= 0 ? curIdx : 0) + 8));
+        } else {
+          stepChannelForSlot(dualMode ? activeSlot : 1, -1, true);
+        }
         return;
       }
 
@@ -1032,11 +1044,13 @@ export function App() {
     [primaryChannel?.id, secondaryChannel?.id, dualMode]
   );
 
-  // Unified Left Channel List Panel (minimalist: search right at top, no app title or buttons above it!)
+  // Unified Left Channel List Panel (minimalist: search right at top; solid opaque fast panel on Google TV)
   const renderChannelListPanel = (isOverlay: boolean) => (
     <div
-      className={`flex flex-col h-full bg-[#0a0d14]/94 backdrop-blur-2xl border-r border-white/10 ${
-        isOverlay ? 'w-[86vw] max-w-[400px] shadow-2xl shadow-black/90' : 'w-full'
+      className={`flex flex-col h-full border-r border-white/10 ${
+        isTv ? 'bg-[#0a0d14]' : 'bg-[#0a0d14]/94 backdrop-blur-2xl'
+      } ${
+        isOverlay ? (isTv ? 'w-[86vw] max-w-[380px]' : 'w-[86vw] max-w-[400px] shadow-2xl shadow-black/90') : 'w-full'
       }`}
     >
       {/* Minimal Top Search Bar + Source Update Icon */}
@@ -1125,14 +1139,15 @@ export function App() {
         )}
       </div>
 
-      {/* ONE SINGLE VIRTUALIZED FULL CHANNEL LIST (60fps) */}
+      {/* ONE SINGLE VIRTUALIZED FULL CHANNEL LIST (60fps; ultra-light text-only rows without icons/EPG on TV) */}
       <VirtualChannelList
         ref={virtualListRef}
         channels={filteredChannels}
         activeIds={activeIds}
         favorites={favorites}
-        epgStore={epgStore}
+        epgStore={isTv ? null : epgStore}
         nowMs={nowMs}
+        tvLite={isTv}
         onSelect={handleSelectChannelFromList}
         onToggleFavorite={toggleFavorite}
       />
@@ -1141,8 +1156,8 @@ export function App() {
 
   // Shared Video Stage renderer (1 screen OR Dual-Screen 50/50 OR Dual-Screen PiP Corner)
   const renderVideoStage = (fillScreen: boolean) => {
-    const primaryEpg = getChannelEpg(epgStore, primaryChannel, nowMs);
-    const secondaryEpg = getChannelEpg(epgStore, secondaryChannel, nowMs);
+    const primaryEpg = isTv ? null : getChannelEpg(epgStore, primaryChannel, nowMs);
+    const secondaryEpg = isTv ? null : getChannelEpg(epgStore, secondaryChannel, nowMs);
 
     if (dualMode) {
       // Unified Dual-Screen stage (PiP & Split 50/50 share the same DOM tree so swapping screens or toggling 50/50 <-> PiP NEVER reloads or hangs streams!)
@@ -1280,7 +1295,7 @@ export function App() {
     );
   };
 
-  const osdEpg = getChannelEpg(epgStore, channelOsd, nowMs);
+  const osdEpg = isTv ? null : getChannelEpg(epgStore, channelOsd, nowMs);
 
   return (
     <div

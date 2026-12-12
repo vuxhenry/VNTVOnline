@@ -25,10 +25,21 @@ html.native-exo-active #root {
   background-color: transparent !important;
 }
 
-/* Disable GPU-heavy backdrop blur filters on Android TV / Google TV WebViews to prevent compositor freezes */
+/* Disable GPU-heavy backdrop blur, transitions, shadows & continuous repaints on Android TV / Google TV WebViews */
 html.device-tv * {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+}
+html.device-tv .tv-lite-list *,
+html.device-tv .tv-lite-list {
+  transition: none !important;
+  box-shadow: none !important;
+}
+html.device-tv .eq-bar-1,
+html.device-tv .eq-bar-2,
+html.device-tv .eq-bar-3,
+html.device-tv .animate-pulse {
+  animation: none !important;
 }
 
 /* Crisp focus ring for Android TV D-Pad & keyboard navigation */
@@ -36,6 +47,12 @@ html.device-tv * {
   outline: 2.5px solid #fb7185;
   outline-offset: 2px;
   box-shadow: 0 0 0 6px rgba(244, 63, 94, 0.22);
+}
+html.device-tv .tv-focus:focus-visible,
+html.device-tv .tv-focus:focus {
+  outline: 2px solid #fb7185;
+  outline-offset: 0px;
+  box-shadow: none;
 }
 
 /* Subtle dark scrollbars */

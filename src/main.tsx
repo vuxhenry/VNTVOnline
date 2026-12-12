@@ -59,6 +59,33 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
   }
 }
 
+// Fast persistent TV remote key dispatcher called from MainActivity.dispatchJsKey()
+declare global {
+  interface Window {
+    __vntvKey?: (key: string) => void;
+  }
+}
+
+window.__vntvKey = (key: string) => {
+  const target =
+    document.activeElement && document.activeElement !== document.body
+      ? (document.activeElement as HTMLElement)
+      : document.body;
+  const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  const notPrevented = target.dispatchEvent(ev);
+  if (
+    key === 'Enter' &&
+    notPrevented &&
+    target &&
+    target !== document.body &&
+    target.tagName !== 'INPUT' &&
+    target.tagName !== 'TEXTAREA' &&
+    typeof target.click === 'function'
+  ) {
+    target.click();
+  }
+};
+
 // Register PWA Service Worker on Web (skip inside native Capacitor WebView)
 if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Remove splash screen completely on Google TV / Android TV for instant cold start -->
+    <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar">
+        <item name="android:windowBackground">#090b10</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+</resources>

@@ -1,6 +1,6 @@
 {
-  "version": "4.0.0",
-  "versionCode": 10,
+  "version": "4.0.1",
+  "versionCode": 11,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
-  "changelog": "VNTVOnline v4.0.0 (Google TV & Android TV Stability Overhaul): Khắc phục triệt để lỗi treo màn hình đen, không âm thanh/hình ảnh và không bấm được Home/Exit/Back trên Google TV & Android TV — chuyển ExoPlayer sang TextureView an toàn (bỏ PixelFormat.TRANSLUCENT và SurfaceView gây khóa SurfaceFlinger), không chặn phím HOME hệ thống, thoát tức thì bằng Exit/Double-Back/giữ Back, giới hạn độ phân giải theo màn hình TV tránh treo MediaCodec, chống vòng lặp recreate khi thiếu RAM, tối ưu khởi động nhẹ (giãn tải EPG/Cloud/OTA, tắt backdrop-blur nặng GPU trên TV) và giữ video không bị ngắt khi đồng bộ nền."
+  "changelog": "VNTVOnline v4.0.1: Tối ưu hiệu năng Google TV / Android TV mượt mà — bỏ hoàn toàn màn hình chờ Splash Screen trên TV, bỏ tải lịch phát sóng (EPG) và icon kênh trong danh sách kênh trên TV để tiết kiệm RAM/CPU, nâng cấp cuộn ảo siêu nhẹ 60fps không giật lag khi lướt chọn kênh bằng remote và hỗ trợ nhảy nhanh 8 kênh bằng CH+/CH-."
 }

@@ -41,6 +41,8 @@ public class MainActivity extends BridgeActivity {
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2500L;
     private static final long RAPID_BACK_ESCAPE_WINDOW_MS = 1100L;
     private static final long RENDER_CRASH_COOLDOWN_MS = 30_000L;
+    // Cap held D-Pad repeat rate (~15 steps/sec) so WebView never builds up a laggy scroll queue on low-RAM TVs
+    private static final long DPAD_REPEAT_MIN_INTERVAL_MS = 65L;
 
     // Guard against infinite recreate() black-screen crash loops on low-RAM Google TV sticks
     private static long lastRenderCrashMs = 0L;
@@ -52,6 +54,7 @@ public class MainActivity extends BridgeActivity {
     private long lastBackPressMs = 0L;
     private long lastAnyBackPressMs = 0L;
     private long lastOverlayEscapeMs = 0L;
+    private long lastDpadRepeatMs = 0L;
     private Toast exitToast;
     private volatile boolean isExiting = false;
     private volatile boolean suppressUserLeaveExitOnce = false;
@@ -64,13 +67,23 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        deviceFormFactor = detectDeviceFormFactor();
+
+        // Bypass SplashScreen theme completely on Google TV / Android TV for instant launch
+        if ("tv".equals(deviceFormFactor)) {
+            setTheme(R.style.AppTheme_NoActionBar);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    getSplashScreen().setOnExitAnimationListener(splashScreenView -> splashScreenView.remove());
+                } catch (Exception ignored) {}
+            }
+        }
+
         // Register native Capacitor plugins (Media3 ExoPlayer & In-App OTA Updater)
         registerPlugin(NativePlayerPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
 
         super.onCreate(savedInstanceState);
-
-        deviceFormFactor = detectDeviceFormFactor();
 
         // Keep TV / tablet / phone screen awake while streaming live TV
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -554,15 +567,29 @@ public class MainActivity extends BridgeActivity {
             if (!webView.hasFocus()) {
                 webView.requestFocus();
             }
+            // Fast path: invoke pre-registered window.__vntvKey to avoid re-parsing closures on every D-Pad press
             webView.evaluateJavascript(
-                "(function(){var t=document.activeElement&&document.activeElement!==document.body?document.activeElement:document.body;var ev=new KeyboardEvent('keydown',{key:'"
+                "window.__vntvKey?window.__vntvKey('"
                     + key
-                    + "',bubbles:true,cancelable:true});var ok=t.dispatchEvent(ev);if('"
+                    + "'):(function(){var t=document.activeElement&&document.activeElement!==document.body?document.activeElement:document.body;var ev=new KeyboardEvent('keydown',{key:'"
                     + key
-                    + "'==='Enter'&&ok&&t&&t!==document.body&&t.tagName!=='INPUT'&&t.tagName!=='TEXTAREA'&&typeof t.click==='function'){t.click();}})();",
+                    + "',bubbles:true,cancelable:true});t.dispatchEvent(ev);})();",
                 null
             );
         } catch (Exception ignored) {}
+    }
+
+    private boolean allowDpadEvent(KeyEvent event) {
+        if (event.getRepeatCount() == 0) {
+            lastDpadRepeatMs = SystemClock.elapsedRealtime();
+            return true;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastDpadRepeatMs < DPAD_REPEAT_MIN_INTERVAL_MS) {
+            return false;
+        }
+        lastDpadRepeatMs = now;
+        return true;
     }
 
     @Override
@@ -646,16 +673,16 @@ public class MainActivity extends BridgeActivity {
         // Full Google TV D-Pad & Remote Control routing directly to JS (consume both DOWN and UP)
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowUp");
+                if (action == KeyEvent.ACTION_DOWN && allowDpadEvent(event)) dispatchJsKey("ArrowUp");
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowDown");
+                if (action == KeyEvent.ACTION_DOWN && allowDpadEvent(event)) dispatchJsKey("ArrowDown");
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowLeft");
+                if (action == KeyEvent.ACTION_DOWN && allowDpadEvent(event)) dispatchJsKey("ArrowLeft");
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (action == KeyEvent.ACTION_DOWN) dispatchJsKey("ArrowRight");
+                if (action == KeyEvent.ACTION_DOWN && allowDpadEvent(event)) dispatchJsKey("ArrowRight");
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:

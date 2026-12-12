@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Star } from 'lucide-react';
 import type { Channel, ChannelEpg } from '../types';
 import { ChannelLogo } from './ChannelLogo';
@@ -7,18 +8,65 @@ interface ChannelCardProps {
   epg?: ChannelEpg | null;
   isActive: boolean;
   isFavorite: boolean;
+  tvLite?: boolean;
   onSelect: (channel: Channel) => void;
   onToggleFavorite: (channelId: string) => void;
 }
 
-export function ChannelCard({
+function ChannelCardImpl({
   channel,
   epg,
   isActive,
   isFavorite,
+  tvLite = false,
   onSelect,
   onToggleFavorite
 }: ChannelCardProps) {
+  // Ultra-lightweight TV row: no channel icon <img>, no EPG, no gradients/shadows/transitions for 60fps D-Pad scrolling
+  if (tvLite) {
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        data-channel-item="true"
+        data-channel-id={channel.id}
+        onClick={() => onSelect(channel)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect(channel);
+          }
+        }}
+        className={`tv-focus flex items-center gap-3 px-3 h-[44px] rounded-lg cursor-pointer border ${
+          isActive
+            ? 'bg-rose-600/25 border-rose-500 text-white focus:bg-rose-600 focus:border-rose-300'
+            : 'bg-[#121722] border-white/[0.06] text-slate-200 focus:bg-rose-600 focus:border-rose-300 focus:text-white'
+        }`}
+      >
+        <span
+          className={`w-8 text-right text-xs font-mono tabular-nums shrink-0 ${
+            isActive ? 'text-rose-300 font-bold' : isFavorite ? 'text-amber-300 font-semibold' : 'text-slate-400'
+          }`}
+        >
+          {String(channel.number).padStart(2, '0')}
+        </span>
+
+        <span className="min-w-0 flex-1 text-[15px] font-semibold truncate leading-none">
+          {channel.title}
+        </span>
+
+        {isFavorite && (
+          <span className="text-amber-400 text-xs shrink-0" aria-hidden="true">
+            ★
+          </span>
+        )}
+        {isActive && (
+          <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" aria-label="Đang phát" />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       role="button"
@@ -105,3 +153,16 @@ export function ChannelCard({
     </div>
   );
 }
+
+export const ChannelCard = memo(ChannelCardImpl, (prev, next) => {
+  return (
+    prev.channel === next.channel &&
+    prev.isActive === next.isActive &&
+    prev.isFavorite === next.isFavorite &&
+    prev.tvLite === next.tvLite &&
+    prev.epg?.current?.title === next.epg?.current?.title &&
+    prev.epg?.progressPct === next.epg?.progressPct &&
+    prev.onSelect === next.onSelect &&
+    prev.onToggleFavorite === next.onToggleFavorite
+  );
+});
