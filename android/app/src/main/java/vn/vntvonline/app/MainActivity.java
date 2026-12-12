@@ -41,8 +41,8 @@ public class MainActivity extends BridgeActivity {
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2500L;
     private static final long RAPID_BACK_ESCAPE_WINDOW_MS = 1100L;
     private static final long RENDER_CRASH_COOLDOWN_MS = 30_000L;
-    // Cap held D-Pad repeat rate (~15 steps/sec) so WebView never builds up a laggy scroll queue on low-RAM TVs
-    private static final long DPAD_REPEAT_MIN_INTERVAL_MS = 65L;
+    // Cap runaway key-repeat floods (<38ms) while preserving Android TV's native 50ms (~20Hz) smooth hold cadence
+    private static final long DPAD_REPEAT_MIN_INTERVAL_MS = 38L;
 
     // Guard against infinite recreate() black-screen crash loops on low-RAM Google TV sticks
     private static long lastRenderCrashMs = 0L;
@@ -564,18 +564,8 @@ public class MainActivity extends BridgeActivity {
         if (webViewCrashed || isExiting || getBridge() == null || getBridge().getWebView() == null) return;
         try {
             WebView webView = getBridge().getWebView();
-            if (!webView.hasFocus()) {
-                webView.requestFocus();
-            }
-            // Fast path: invoke pre-registered window.__vntvKey to avoid re-parsing closures on every D-Pad press
-            webView.evaluateJavascript(
-                "window.__vntvKey?window.__vntvKey('"
-                    + key
-                    + "'):(function(){var t=document.activeElement&&document.activeElement!==document.body?document.activeElement:document.body;var ev=new KeyboardEvent('keydown',{key:'"
-                    + key
-                    + "',bubbles:true,cancelable:true});t.dispatchEvent(ev);})();",
-                null
-            );
+            // Minimal payload for lowest IPC/V8 overhead on rapid D-Pad navigation
+            webView.evaluateJavascript("window.__vntvKey&&window.__vntvKey('" + key + "')", null);
         } catch (Exception ignored) {}
     }
 

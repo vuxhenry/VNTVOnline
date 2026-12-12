@@ -35,6 +35,25 @@ html.device-tv .tv-lite-list {
   transition: none !important;
   box-shadow: none !important;
 }
+html.device-tv .tv-lite-list .tv-gpu-glide {
+  transition: transform 75ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  will-change: transform;
+}
+html.device-tv .tv-lite-list .tv-gpu-glide-fast {
+  transition: transform 60ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  will-change: transform;
+}
+html.device-tv .tv-lite-list .tv-gpu-instant {
+  transition: none !important;
+  will-change: transform;
+}
+html.device-tv .tv-lite-row[data-tv-selected="true"] {
+  color: #ffffff !important;
+}
+html.device-tv .tv-lite-row[data-tv-selected="true"] .tv-lite-num {
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
 html.device-tv .eq-bar-1,
 html.device-tv .eq-bar-2,
 html.device-tv .eq-bar-3,

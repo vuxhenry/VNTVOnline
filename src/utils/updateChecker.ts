@@ -1,7 +1,7 @@
 import { Capacitor, CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
-export const APP_VERSION = '4.0.1';
-export const APP_VERSION_CODE = 11;
+export const APP_VERSION = '4.0.2';
+export const APP_VERSION_CODE = 12;
 
 const UPDATE_URL_KEY = 'vntvonline_update_manifest_url_v2';
 const AUTO_UPDATE_KEY = 'vntvonline_auto_app_update_v1';

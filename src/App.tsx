@@ -840,16 +840,16 @@ export function App() {
     onAdjustBrightness: applyBrightnessDelta
   });
 
-  // Auto-focus active channel whenever the Left Channel Drawer opens (never steal focus from Search input)
+  // Auto-focus active channel immediately whenever the Left Channel Drawer opens (never steal focus from Search input)
   useEffect(() => {
     if (!leftDrawerOpen) return;
-    const t = window.setTimeout(() => {
+    const raf = window.requestAnimationFrame(() => {
       if (document.activeElement === searchInputRef.current) return;
       const targetId = dualMode && activeSlot === 2 ? secondaryChannel?.id : primaryChannel?.id;
       const idx = filteredChannels.findIndex((c) => c.id === targetId);
-      virtualListRef.current?.focusIndex(idx >= 0 ? idx : 0);
-    }, 40);
-    return () => window.clearTimeout(t);
+      virtualListRef.current?.focusIndex(idx >= 0 ? idx : 0, true);
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [leftDrawerOpen, dualMode, activeSlot, primaryChannel?.id, secondaryChannel?.id, filteredChannels]);
 
   // Unified Google TV Remote, Tablet & Keyboard Controls
@@ -985,11 +985,22 @@ export function App() {
           e.preventDefault();
           active.blur();
           window.VNTVNative?.hideSoftKeyboard?.();
-          virtualListRef.current?.focusIndex(0);
+          virtualListRef.current?.focusIndex(0, false);
           return;
         }
         if (e.key === 'Enter' && device === 'tv') {
           window.VNTVNative?.showSoftKeyboard?.();
+          return;
+        }
+      }
+
+      // TV Lite virtual-cursor OK / Enter instant channel select (0ms, no DOM focus lookup)
+      if (!inInput && isTv && (e.key === 'Enter' || e.key === ' ' || e.key === 'OK')) {
+        const isActionButton = Boolean(
+          active && active.tagName === 'BUTTON' && active !== document.body && active.offsetParent !== null
+        );
+        if (!isActionButton && virtualListRef.current?.selectFocused()) {
+          e.preventDefault();
           return;
         }
       }
@@ -1001,6 +1012,7 @@ export function App() {
         const curIdx = virtualListRef.current?.getFocusedIndex() ?? -1;
         if (curIdx !== -1) {
           if (e.key === 'ArrowUp' && curIdx === 0 && searchInputRef.current) {
+            virtualListRef.current?.clearHighlight();
             searchInputRef.current.focus();
             return;
           }
@@ -1008,11 +1020,11 @@ export function App() {
             e.key === 'ArrowDown'
               ? Math.min(filteredChannels.length - 1, curIdx + 1)
               : Math.max(0, curIdx - 1);
-          virtualListRef.current?.focusIndex(next);
+          virtualListRef.current?.focusIndex(next, false);
         } else {
           const targetId = dualMode && activeSlot === 2 ? secondaryChannel?.id : primaryChannel?.id;
           const activeIdx = filteredChannels.findIndex((c) => c.id === targetId);
-          virtualListRef.current?.focusIndex(activeIdx >= 0 ? activeIdx : 0);
+          virtualListRef.current?.focusIndex(activeIdx >= 0 ? activeIdx : 0, true);
         }
       }
     };

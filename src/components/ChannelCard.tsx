@@ -9,6 +9,7 @@ interface ChannelCardProps {
   isActive: boolean;
   isFavorite: boolean;
   tvLite?: boolean;
+  isTvSelected?: boolean;
   onSelect: (channel: Channel) => void;
   onToggleFavorite: (channelId: string) => void;
 }
@@ -19,32 +20,27 @@ function ChannelCardImpl({
   isActive,
   isFavorite,
   tvLite = false,
+  isTvSelected = false,
   onSelect,
   onToggleFavorite
 }: ChannelCardProps) {
-  // Ultra-lightweight TV row: no channel icon <img>, no EPG, no gradients/shadows/transitions for 60fps D-Pad scrolling
+  // Ultra-lightweight TV row: zero DOM focus thrashing, no icons, no EPG, transparent bg so GPU cursor bar glides behind!
   if (tvLite) {
     return (
       <div
         role="button"
-        tabIndex={0}
         data-channel-item="true"
         data-channel-id={channel.id}
+        data-tv-selected={isTvSelected ? 'true' : 'false'}
         onClick={() => onSelect(channel)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect(channel);
-          }
-        }}
-        className={`tv-focus flex items-center gap-3 px-3 h-[44px] rounded-lg cursor-pointer border ${
+        className={`tv-lite-row relative z-10 flex items-center gap-3 px-3 h-[44px] rounded-lg cursor-pointer select-none ${
           isActive
-            ? 'bg-rose-600/25 border-rose-500 text-white focus:bg-rose-600 focus:border-rose-300'
-            : 'bg-[#121722] border-white/[0.06] text-slate-200 focus:bg-rose-600 focus:border-rose-300 focus:text-white'
+            ? 'text-white'
+            : 'text-slate-200'
         }`}
       >
         <span
-          className={`w-8 text-right text-xs font-mono tabular-nums shrink-0 ${
+          className={`tv-lite-num w-8 text-right text-xs font-mono tabular-nums shrink-0 ${
             isActive ? 'text-rose-300 font-bold' : isFavorite ? 'text-amber-300 font-semibold' : 'text-slate-400'
           }`}
         >
@@ -160,6 +156,7 @@ export const ChannelCard = memo(ChannelCardImpl, (prev, next) => {
     prev.isActive === next.isActive &&
     prev.isFavorite === next.isFavorite &&
     prev.tvLite === next.tvLite &&
+    prev.isTvSelected === next.isTvSelected &&
     prev.epg?.current?.title === next.epg?.current?.title &&
     prev.epg?.progressPct === next.epg?.progressPct &&
     prev.onSelect === next.onSelect &&

@@ -1,6 +1,6 @@
 {
-  "version": "4.0.1",
-  "versionCode": 11,
+  "version": "4.0.2",
+  "versionCode": 12,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
-  "changelog": "VNTVOnline v4.0.1: Tối ưu hiệu năng Google TV / Android TV mượt mà — bỏ hoàn toàn màn hình chờ Splash Screen trên TV, bỏ tải lịch phát sóng (EPG) và icon kênh trong danh sách kênh trên TV để tiết kiệm RAM/CPU, nâng cấp cuộn ảo siêu nhẹ 60fps không giật lag khi lướt chọn kênh bằng remote và hỗ trợ nhảy nhanh 8 kênh bằng CH+/CH-."
+  "changelog": "VNTVOnline v4.0.2: Siêu mượt thao tác bấm phím chọn kênh trên Google TV / Android TV — dùng con trỏ trượt GPU translate3d không gọi DOM focus/layout trên từng phím, giữ trọn nhịp lặp phím remote 50ms (~20Hz) không bị rơi nhịp và phát ngay tức thì khi bấm OK chọn kênh."
 }

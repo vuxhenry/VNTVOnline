@@ -572,7 +572,8 @@ export function VideoPlayer({
         }
       }, 15000);
 
-      // Auto-select the highest-quality playable source on channel entry (hard-capped at 1.8s so TV never stalls)
+      // Auto-select the highest-quality playable source instantaneously (0ms) using pre-ranked/cached scores;
+      // probe any unmeasured manifests asynchronously in the background so channel selection NEVER stalls!
       if (
         channel.sources.length > 1 &&
         !isRadio &&
@@ -581,14 +582,16 @@ export function VideoPlayer({
         triedSourcesRef.current.size === 0
       ) {
         autoCheckedChannelRef.current = channel.id;
-        const bestIdx = await Promise.race<number>([
-          pickBestSourceIndex(channel, {
-            probeMissing: true,
-            signal: abortCtrl.signal
-          }).catch(() => sourceIndex),
-          new Promise<number>((resolve) => window.setTimeout(() => resolve(sourceIndex), 1800))
-        ]);
+        const bestIdx = await pickBestSourceIndex(channel, {
+          probeMissing: false,
+          signal: abortCtrl.signal
+        }).catch(() => sourceIndex);
         if (cancelled || playbackSeqRef.current !== mySeq) return;
+        // Silently warm up manifest quality cache in background without delaying playback startup
+        void pickBestSourceIndex(channel, {
+          probeMissing: true,
+          signal: abortCtrl.signal
+        }).catch(() => {});
         if (bestIdx !== sourceIndex) {
           clearWatchdog();
           onSelectSource(bestIdx);
