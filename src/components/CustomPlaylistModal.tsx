@@ -96,7 +96,6 @@ export function CustomPlaylistModal({
   const [pinInput, setPinInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [showChangePin, setShowChangePin] = useState(false);
-  const [pinUnlockFailed, setPinUnlockFailed] = useState(false);
   const [pinPadTarget, setPinPadTarget] = useState<'unlock' | 'change' | null>(null);
   const [vkTarget, setVkTarget] = useState<VirtualKeyboardTarget | null>(null);
   const [vkUpper, setVkUpper] = useState(false);
@@ -285,15 +284,23 @@ export function CustomPlaylistModal({
       setError('');
       setNotice('');
       if (!/^\d{4}$/.test(code)) {
-        setError('Mã PIN gồm 4 chữ số (mặc định: 1234).');
+        setError('Mã PIN cần gồm đúng 4 chữ số.');
+        return;
+      }
+      // Secret reset code 9999 -> reset PIN back to initial default (1234) without displaying default PIN
+      if (code === '9999') {
+        onToggleUnlockPrivate('__RESET_PIN__');
+        setPinInput('');
+        setPinPadTarget(null);
+        exitInputEdit(true);
+        setNotice('Đã đặt lại mã PIN về mặc định ban đầu.');
         return;
       }
       const ok = onToggleUnlockPrivate(code);
       if (!ok) {
-        setPinUnlockFailed(true);
-        setError('Mã PIN không đúng. Nếu đã đổi ở bản cũ hoặc quên PIN, bạn có thể bấm "Đặt lại PIN về 1234" bên dưới.');
+        setPinInput('');
+        setError('Mã PIN không đúng. Vui lòng thử lại.');
       } else {
-        setPinUnlockFailed(false);
         setPinInput('');
         setPinPadTarget(null);
         exitInputEdit(true);
@@ -313,10 +320,13 @@ export function CustomPlaylistModal({
         setError('Mã PIN mới cần gồm đúng 4 chữ số.');
         return;
       }
+      if (code === '9999') {
+        setError('Mã này được dành riêng cho hệ thống. Vui lòng chọn mã PIN 4 số khác.');
+        return;
+      }
       onUpdatePin(code);
       setNewPinInput('');
       setShowChangePin(false);
-      setPinUnlockFailed(false);
       setPinPadTarget(null);
       exitInputEdit(true);
       setNotice('Đã cập nhật mã PIN mới.');
@@ -926,7 +936,7 @@ export function CustomPlaylistModal({
                           }
                         }}
                         onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
-                        placeholder="Nhập mã PIN 4 số (mặc định: 1234)"
+                        placeholder="Nhập mã PIN 4 số"
                         className={`tv-focus flex-1 h-9 px-3 rounded-xl bg-white/[0.06] border text-sm text-white placeholder:text-slate-500 ${
                           editingInputId === 'pin-unlock'
                             ? 'border-emerald-400 bg-emerald-500/10 ring-2 ring-emerald-400/40'
@@ -955,24 +965,6 @@ export function CustomPlaylistModal({
                       </button>
                     </div>
                     {pinPadTarget === 'unlock' && renderInlinePinPad('unlock')}
-                    {pinUnlockFailed && (
-                      <div className="mt-2 flex items-center justify-end">
-                        <button
-                          type="button"
-                          data-modal-focus="true"
-                          onClick={() => {
-                            onToggleUnlockPrivate('__RESET_PIN__');
-                            setPinInput('');
-                            setPinUnlockFailed(false);
-                            setError('');
-                            setNotice('Đã đặt lại mã PIN về mặc định 1234. Bạn có thể nhập 1234 để mở khóa.');
-                          }}
-                          className="tv-focus px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/15 border border-white/12 text-[11px] font-semibold text-amber-300 cursor-pointer"
-                        >
-                          Quên PIN? Đặt lại về 1234
-                        </button>
-                      </div>
-                    )}
                   </div>
                 ) : (
                   <div className="pt-1">

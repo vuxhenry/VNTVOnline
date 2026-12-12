@@ -174,20 +174,81 @@ function streamProxyMiddleware(req: IncomingMessage, res: ServerResponse, next: 
         signal: controller.signal
       });
 
+      const finalUrl = upstream.url || target;
       const respHeaders: Record<string, string> = {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
         'Access-Control-Allow-Headers': '*',
+        'Access-Control-Expose-Headers': 'X-Final-Url, Content-Range, Accept-Ranges',
+        'X-Final-Url': finalUrl,
         'Cache-Control': 'no-cache'
       };
       const ct = upstream.headers.get('content-type');
       if (ct) respHeaders['Content-Type'] = ct;
-      const cl = upstream.headers.get('content-length');
-      if (cl) respHeaders['Content-Length'] = cl;
       const cr = upstream.headers.get('content-range');
       if (cr) respHeaders['Content-Range'] = cr;
       const ar = upstream.headers.get('accept-ranges');
       if (ar) respHeaders['Accept-Ranges'] = ar;
+
+      const lowerCt = (ct || '').toLowerCase();
+      const lowerFinal = finalUrl.toLowerCase();
+      const isHls =
+        req.method !== 'HEAD' &&
+        upstream.ok &&
+        (lowerCt.includes('mpegurl') || lowerFinal.includes('.m3u8'));
+      const isDash =
+        req.method !== 'HEAD' &&
+        upstream.ok &&
+        (lowerCt.includes('dash+xml') || lowerFinal.includes('.mpd'));
+
+      if (isHls || isDash) {
+        const rawText = await upstream.text();
+        let rewritten = rawText;
+        if (isHls && rawText.includes('#EXTM3U')) {
+          rewritten = rawText
+            .split(/\r?\n/)
+            .map((line) => {
+              const trimmed = line.trim();
+              if (!trimmed) return line;
+              if (trimmed.startsWith('#')) {
+                return line.replace(/URI="([^"]+)"/g, (_m, u: string) => {
+                  try {
+                    return `URI="${new URL(u, finalUrl).toString()}"`;
+                  } catch {
+                    return `URI="${u}"`;
+                  }
+                });
+              }
+              try {
+                return new URL(trimmed, finalUrl).toString();
+              } catch {
+                return trimmed;
+              }
+            })
+            .join('\n');
+        } else if (isDash && rawText.includes('<MPD') && !rawText.includes('<BaseURL')) {
+          const slashIdx = finalUrl.lastIndexOf('/');
+          if (slashIdx > 8) {
+            const baseDir = finalUrl
+              .slice(0, slashIdx + 1)
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+            const mpdClose = rawText.indexOf('>', rawText.indexOf('<MPD'));
+            if (mpdClose > 0) {
+              rewritten = `${rawText.slice(0, mpdClose + 1)}\n  <BaseURL>${baseDir}</BaseURL>${rawText.slice(mpdClose + 1)}`;
+            }
+          }
+        }
+        const buf = Buffer.from(rewritten, 'utf8');
+        respHeaders['Content-Length'] = String(buf.length);
+        res.writeHead(upstream.status, respHeaders);
+        res.end(buf);
+        return;
+      }
+
+      const cl = upstream.headers.get('content-length');
+      if (cl) respHeaders['Content-Length'] = cl;
 
       res.writeHead(upstream.status, respHeaders);
       if (upstream.body && req.method !== 'HEAD') {

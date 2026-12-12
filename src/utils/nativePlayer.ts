@@ -27,6 +27,34 @@ export interface NativePlayerPlugin {
 
 export const NativePlayer = registerPlugin<NativePlayerPlugin>('NativePlayer');
 
+// Shared ExoPlayer lifecycle coordinator so Dual-Screen WebView <video> players NEVER race against an active hardware MediaCodec
+let nativeMaybeRunning = false;
+let pendingNativeStop: Promise<void> | null = null;
+
+export function markNativePlayerRunning(running: boolean): void {
+  nativeMaybeRunning = running;
+}
+
+export function stopNativePlayerShared(): Promise<void> {
+  if (!isNativeExoPlayerSupported()) return Promise.resolve();
+  nativeMaybeRunning = false;
+  if (!pendingNativeStop) {
+    pendingNativeStop = NativePlayer.stop()
+      .catch(() => {})
+      .finally(() => {
+        pendingNativeStop = null;
+      });
+  }
+  return pendingNativeStop;
+}
+
+export function ensureNativePlayerStopped(): Promise<void> {
+  if (!isNativeExoPlayerSupported()) return Promise.resolve();
+  if (pendingNativeStop) return pendingNativeStop;
+  if (nativeMaybeRunning) return stopNativePlayerShared();
+  return Promise.resolve();
+}
+
 const NATIVE_EXO_PREF_KEY = 'vntvonline_use_exoplayer_v2';
 
 export function isNativeExoPlayerSupported(): boolean {

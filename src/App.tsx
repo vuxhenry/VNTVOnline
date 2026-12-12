@@ -29,7 +29,7 @@ import {
   saveCachedCloudChannels,
   setAutoSyncOnStartup
 } from './utils/cloudCatalog';
-import { getPreferNativeExoPlayer, setPreferNativeExoPlayer } from './utils/nativePlayer';
+import { getPreferNativeExoPlayer, setPreferNativeExoPlayer, stopNativePlayerShared } from './utils/nativePlayer';
 import {
   checkAppUpdate,
   downloadAndInstallApk,
@@ -590,6 +590,9 @@ export function App() {
       const next = !prev;
       setHudVisible(false);
       if (next) {
+        // Immediately stop & release Native ExoPlayer + clear transparent root BEFORE Dual-Screen WebView <video> mounts
+        document.documentElement.classList.remove('native-exo-active');
+        void stopNativePlayerShared();
         setDualSwapped(false);
         setActiveSlot(2);
         setAudioSlot(2);
@@ -794,6 +797,14 @@ export function App() {
       if (pin === '__RESET_PIN__') {
         setPrivatePin(DEFAULT_ADULT_PIN);
         persistSavedPin(DEFAULT_ADULT_PIN);
+        // Clear any stale legacy PIN keys so only the reset default PIN (1234) is active
+        try {
+          for (const key of LEGACY_PIN_KEYS) {
+            if (key !== STORAGE_PIN_KEY && key !== 'vntvonline_private_pin_v1') {
+              localStorage.removeItem(key);
+            }
+          }
+        } catch {}
         return true;
       }
       const inputDigits = sanitizePin(pin);
@@ -1266,6 +1277,7 @@ export function App() {
               isPipOverlay={isPip && !slot2IsMain}
               dualMode
               dualLayout={dualLayout}
+              startupDelayMs={260}
               onToggleDualLayout={toggleDualLayout}
               onCyclePipCorner={isPip && !slot2IsMain ? cyclePipCorner : undefined}
               slotLabel={slot2IsMain ? 'Màn hình 1' : isPip ? 'Màn 2' : 'Màn hình 2'}

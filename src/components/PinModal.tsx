@@ -37,7 +37,7 @@ export function PinModal({
         setPin('');
         onUnlockSuccess();
       } else {
-        setError('Mã PIN không đúng. Vui lòng nhập lại (mặc định: 1234).');
+        setError('Mã PIN không đúng. Vui lòng nhập lại.');
         setPin('');
       }
     },

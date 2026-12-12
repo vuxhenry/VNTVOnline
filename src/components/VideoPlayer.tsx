@@ -30,7 +30,12 @@ import {
 import type { Channel, ChannelEpg, DualLayoutMode, PlayerStatus, VideoQualityLevel } from '../types';
 import { buildProxyUrl, resolveStreamSource } from '../utils/streamResolver';
 import { formatTimeHM } from '../utils/epgService';
-import { NativePlayer } from '../utils/nativePlayer';
+import {
+  ensureNativePlayerStopped,
+  markNativePlayerRunning,
+  NativePlayer,
+  stopNativePlayerShared
+} from '../utils/nativePlayer';
 import {
   clearSourceUnhealthy,
   formatSourceQualityTag,
@@ -72,6 +77,7 @@ interface VideoPlayerProps {
   /** Dual-screen multi-view props */
   compact?: boolean;
   isPipOverlay?: boolean;
+  startupDelayMs?: number;
   slotLabel?: string;
   isSelectedSlot?: boolean;
   externalMuted?: boolean;
@@ -107,6 +113,7 @@ export function VideoPlayer({
   onCyclePipCorner,
   compact = false,
   isPipOverlay = false,
+  startupDelayMs = 0,
   slotLabel,
   isSelectedSlot = false,
   externalMuted,
@@ -450,9 +457,7 @@ export function VideoPlayer({
     if (!nativeActiveRef.current && !nativeEngineRunningRef.current && !useNativeExo) return;
     nativeEngineRunningRef.current = false;
     setNativeActiveState(false);
-    try {
-      await NativePlayer.stop();
-    } catch {}
+    await stopNativePlayerShared();
   }, [useNativeExo, setNativeActiveState]);
 
   const findNextBestUntriedSource = useCallback(
@@ -512,6 +517,8 @@ export function VideoPlayer({
   channelRef.current = channel;
   const activeSourceRef = useRef(activeSource);
   activeSourceRef.current = activeSource;
+  const isPipOverlayRef = useRef(isPipOverlay);
+  isPipOverlayRef.current = isPipOverlay;
 
   // Resume native playback cleanly if Google TV stopped ExoPlayer while backgrounded via HOME
   useEffect(() => {
@@ -537,12 +544,35 @@ export function VideoPlayer({
     let exoStateSub: { remove: () => Promise<void> } | null = null;
     let exoQualSub: { remove: () => Promise<void> } | null = null;
 
+    let stallMonitorId: number | null = null;
+
     const startPlayback = async () => {
       await cleanupWebEngines(true);
-      if (!shouldUseNativeExo && (nativeActiveRef.current || nativeEngineRunningRef.current)) {
-        await stopNativePlayer();
+      if (!shouldUseNativeExo) {
+        if (nativeActiveRef.current || nativeEngineRunningRef.current) {
+          await stopNativePlayer();
+        } else {
+          // Ensure any previous Single-Screen ExoPlayer session has completely released MediaCodec before Dual WebView starts
+          await ensureNativePlayerStopped();
+        }
       }
       if (cancelled || playbackSeqRef.current !== mySeq) return;
+
+      // In Dual-Screen mode, stagger Slot 2 slightly so both WebView <video> decoders don't race on MediaCodec/EME init
+      if (startupDelayMs > 0 && !shouldUseNativeExo) {
+        await new Promise<void>((resolve) => {
+          const t = window.setTimeout(resolve, startupDelayMs);
+          abortCtrl.signal.addEventListener(
+            'abort',
+            () => {
+              window.clearTimeout(t);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+        if (cancelled || playbackSeqRef.current !== mySeq) return;
+      }
 
       const clearWatchdog = () => {
         if (loadTimerRef.current) {
@@ -643,6 +673,7 @@ export function VideoPlayer({
                 }
               });
 
+              markNativePlayerRunning(true);
               await NativePlayer.play({
                 url: resolved.url,
                 type: resolved.type,
@@ -669,10 +700,12 @@ export function VideoPlayer({
         const attemptAutoPlay = async () => {
           try {
             await video.play();
-            setStatus('playing');
-            setIsPlaying(true);
-            setStatusNote('');
-            clearWatchdog();
+            if (isRadio || video.readyState >= 3) {
+              setStatus('playing');
+              setIsPlaying(true);
+              setStatusNote('');
+              clearWatchdog();
+            }
           } catch (err) {
             const domErr = err as DOMException;
             if (domErr?.name === 'NotAllowedError') {
@@ -680,12 +713,14 @@ export function VideoPlayer({
               setIsMuted(true);
               try {
                 await video.play();
-                setStatus('playing');
-                setIsPlaying(true);
+                if (isRadio || video.readyState >= 3) {
+                  setStatus('playing');
+                  setIsPlaying(true);
+                  clearWatchdog();
+                }
                 if (!externalMuted) {
                   setStatusNote('Đang phát tắt tiếng — chạm hoặc bấm phím Tới (→) để bật âm thanh');
                 }
-                clearWatchdog();
               } catch {
                 setStatus('paused');
                 clearWatchdog();
@@ -693,6 +728,40 @@ export function VideoPlayer({
             }
           }
         };
+
+        // Lightweight live-stream stall monitor (recovers 50fps / Dual-Screen PTS gaps that freeze <video> silently)
+        if (!isRadio) {
+          let lastTime = -1;
+          let frozenTicks = 0;
+          stallMonitorId = window.setInterval(() => {
+            if (cancelled || !video || video.paused) return;
+            const cur = video.currentTime;
+            if (cur > 0 && cur === lastTime) {
+              frozenTicks += 1;
+              if (frozenTicks >= 2 && video.buffered.length > 0) {
+                frozenTicks = 0;
+                const hlsInst = hlsRef.current;
+                const bufEnd = video.buffered.end(video.buffered.length - 1);
+                const targetTime =
+                  hlsInst && typeof hlsInst.liveSyncPosition === 'number' && hlsInst.liveSyncPosition > cur
+                    ? hlsInst.liveSyncPosition
+                    : Math.max(cur + 0.35, bufEnd - 0.6);
+                try {
+                  if (Number.isFinite(targetTime) && targetTime > cur) {
+                    video.currentTime = targetTime;
+                  }
+                } catch {}
+                // Step down 1 level in dual mode if high-fps decode is struggling
+                if (dualMode && hlsInst && hlsInst.currentLevel > 0) {
+                  hlsInst.nextLevel = hlsInst.currentLevel - 1;
+                }
+              }
+            } else {
+              lastTime = cur;
+              frozenTicks = 0;
+            }
+          }, 4000);
+        }
 
         // === PATH B: Dynamic Shaka Player for DASH + ClearKey DRM ===
         if (resolved.type === 'dash' || resolved.clearKeys) {
@@ -725,15 +794,19 @@ export function VideoPlayer({
           const cfg: Record<string, unknown> = {
             abr: {
               enabled: true,
-              defaultBandwidthEstimate: 25_000_000,
+              defaultBandwidthEstimate: dualMode ? 5_000_000 : 25_000_000,
               bandwidthUpgradeTarget: 0.85,
               bandwidthDowngradeTarget: 0.95,
-              switchInterval: 2,
-              restrictToElementSize: false
+              switchInterval: dualMode ? 4 : 2,
+              restrictToElementSize: dualMode
             },
             streaming: {
-              bufferingGoal: 12,
-              rebufferingGoal: 2,
+              bufferingGoal: dualMode ? 8 : 12,
+              rebufferingGoal: dualMode ? 1.5 : 2,
+              bufferBehind: dualMode ? 6 : 20,
+              stallEnabled: true,
+              stallThreshold: 1.5,
+              stallSkip: 0.25,
               retryParameters: { maxAttempts: 2, baseDelay: 500, backoffFactor: 1.5, timeout: 8000 }
             },
             manifest: {
@@ -798,10 +871,29 @@ export function VideoPlayer({
             setQualities(sorted);
             if (topTrack && (topTrack.height || 0) > 0) {
               recordObservedSourceQuality(activeSource, topTrack.height || 0, topTrack.bandwidth || 0);
-              // Start immediately on the highest resolution/bitrate variant while keeping ABR enabled
-              try {
-                player.selectVariantTrack(topTrack, false);
-              } catch {}
+              if (dualMode) {
+                // In Dual-Screen mode, prefer <= 720p (or <= 35fps) if available so two concurrent 50fps streams never choke MediaCodec!
+                const dualCapHeight = isPipOverlayRef.current ? 540 : 720;
+                const dualSafeTracks = tracks
+                  .filter(
+                    (tr) =>
+                      (tr.height || 0) > 0 &&
+                      ((tr.height || 0) <= dualCapHeight || ((tr.frameRate || 0) > 0 && (tr.frameRate || 0) <= 35 && (tr.height || 0) <= 1080))
+                  )
+                  .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bandwidth || 0) - (a.bandwidth || 0));
+                if (dualSafeTracks.length > 0) {
+                  const capH = Math.max(...dualSafeTracks.map((t) => t.height || 0));
+                  player.configure({ abr: { restrictions: { maxHeight: capH } } });
+                  try {
+                    player.selectVariantTrack(dualSafeTracks[0], false);
+                  } catch {}
+                }
+              } else {
+                // Single-screen: start immediately on the highest resolution/bitrate variant while keeping ABR enabled
+                try {
+                  player.selectVariantTrack(topTrack, false);
+                } catch {}
+              }
             }
             await attemptAutoPlay();
           }
@@ -826,22 +918,47 @@ export function VideoPlayer({
                 if (origUrl && (origUrl.startsWith('http://') || origUrl.startsWith('https://'))) {
                   context.url = buildProxyUrl(origUrl, resolved.headers);
                 }
-                super.load(context, config, callbacks);
+                const origOnSuccess = callbacks.onSuccess;
+                const wrappedCallbacks = {
+                  ...callbacks,
+                  onSuccess: (
+                    response: Parameters<typeof origOnSuccess>[0],
+                    stats: Parameters<typeof origOnSuccess>[1],
+                    ctx: Parameters<typeof origOnSuccess>[2],
+                    networkDetails: Parameters<typeof origOnSuccess>[3]
+                  ) => {
+                    try {
+                      const xhr = networkDetails as XMLHttpRequest | undefined;
+                      const finalUrl = xhr?.getResponseHeader?.('X-Final-Url');
+                      if (finalUrl) {
+                        response.url = finalUrl;
+                      } else if (origUrl && typeof response.url === 'string' && response.url.includes('/__proxy?')) {
+                        response.url = origUrl;
+                      }
+                    } catch {}
+                    origOnSuccess(response, stats, ctx, networkDetails);
+                  }
+                };
+                super.load(context, config, wrappedCallbacks);
               }
             };
 
             const hls = new Hls({
               enableWorker: true,
               lowLatencyMode: false,
-              capLevelToPlayerSize: false,
-              abrEwmaDefaultEstimate: 25_000_000,
+              capLevelToPlayerSize: dualMode,
+              abrEwmaDefaultEstimate: dualMode ? 5_000_000 : 25_000_000,
               abrBandWidthFactor: 0.95,
               abrBandWidthUpFactor: 0.85,
-              backBufferLength: 30,
-              maxBufferLength: 24,
-              maxMaxBufferLength: 45,
-              liveSyncDurationCount: 3,
-              liveMaxLatencyDurationCount: 10,
+              backBufferLength: dualMode ? 6 : 20,
+              maxBufferLength: dualMode ? 10 : 20,
+              maxMaxBufferLength: dualMode ? 18 : 36,
+              maxBufferHole: 1.5,
+              nudgeOffset: 0.25,
+              nudgeMaxRetry: 10,
+              highBufferWatchdogPeriod: 2,
+              liveSyncDurationCount: dualMode ? 2 : 3,
+              liveMaxLatencyDurationCount: dualMode ? 6 : 10,
               manifestLoadingTimeOut: 12000,
               manifestLoadingMaxRetry: 2,
               levelLoadingTimeOut: 12000,
@@ -853,6 +970,7 @@ export function VideoPlayer({
             hlsRef.current = hls;
 
             let mediaRecoveryAttempts = 0;
+            let bufferStallCount = 0;
 
             hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
               if (cancelled) return;
@@ -862,13 +980,32 @@ export function VideoPlayer({
               let bestHeight = 0;
               let bestBitrate = 0;
 
+              // In Dual-Screen mode, pick a decode-safe smooth level (<=720p or <=35fps) when multiple variants exist
+              // so two concurrent 50fps streams never exhaust WebView MediaCodec/MSE SourceBuffer on Tablets/Phones/TVs!
+              const dualCapHeight = isPipOverlayRef.current ? 540 : 720;
+              let dualBestIdx = -1;
+              let dualBestHeight = 0;
+              let dualBestBitrate = 0;
+
               data.levels.forEach((lvl, idx) => {
                 const h = lvl.height || 0;
                 const bw = lvl.bitrate || 0;
+                const fps = lvl.frameRate || 0;
+                const isHevc = /hvc1|hev1/i.test(lvl.videoCodec || lvl.codecSet || '');
                 if (h > bestHeight || (h === bestHeight && bw > bestBitrate)) {
                   bestHeight = h;
                   bestBitrate = bw;
                   bestIdx = idx;
+                }
+                if (dualMode && !isHevc) {
+                  const isDualSafe =
+                    (h > 0 && h <= dualCapHeight) ||
+                    (h <= 1080 && fps > 0 && fps <= 35 && bw <= 4_800_000);
+                  if (isDualSafe && (h > dualBestHeight || (h === dualBestHeight && bw > dualBestBitrate))) {
+                    dualBestHeight = h;
+                    dualBestBitrate = bw;
+                    dualBestIdx = idx;
+                  }
                 }
                 if (h > 0) {
                   const prev = byHeight.get(h);
@@ -884,25 +1021,88 @@ export function VideoPlayer({
               });
 
               setQualities(Array.from(byHeight.values()).sort((a, b) => b.height - a.height));
-              if (bestIdx >= 0) {
+              if (bestHeight > 0) {
+                recordObservedSourceQuality(activeSource, bestHeight, bestBitrate);
+              }
+              if (dualMode && dualBestIdx >= 0 && data.levels.length > 1) {
+                hls.autoLevelCapping = dualBestIdx;
+                hls.startLevel = dualBestIdx;
+                hls.nextLevel = dualBestIdx;
+              } else if (bestIdx >= 0) {
                 hls.startLevel = bestIdx;
                 hls.nextLevel = bestIdx;
-                if (bestHeight > 0) {
-                  recordObservedSourceQuality(activeSource, bestHeight, bestBitrate);
-                }
               }
               void attemptAutoPlay();
             });
 
             hls.on(Hls.Events.FRAG_BUFFERED, () => {
               if (cancelled) return;
+              bufferStallCount = 0;
               if (video.paused && video.readyState >= 2) {
                 void attemptAutoPlay();
               }
             });
 
             hls.on(Hls.Events.ERROR, (_event, data) => {
-              if (!data.fatal || cancelled) return;
+              if (cancelled) return;
+
+              // Actively recover NON-FATAL 50fps / Dual-Screen MSE stalls & codec mismatches instead of hanging silently!
+              if (!data.fatal) {
+                if (data.details === Hls.ErrorDetails.BUFFER_FULL_ERROR) {
+                  if (hls.currentLevel > 0) {
+                    hls.nextLevel = hls.currentLevel - 1;
+                    if (dualMode) hls.autoLevelCapping = hls.currentLevel - 1;
+                  }
+                  return;
+                }
+                if (
+                  data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
+                  data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
+                ) {
+                  bufferStallCount += 1;
+                  if (bufferStallCount >= 2) {
+                    // Jump cleanly over 50fps live PTS gap
+                    if (video.buffered.length > 0) {
+                      const bufEnd = video.buffered.end(video.buffered.length - 1);
+                      const jumpTo =
+                        typeof hls.liveSyncPosition === 'number' && hls.liveSyncPosition > video.currentTime
+                          ? hls.liveSyncPosition
+                          : Math.max(video.currentTime + 0.3, bufEnd - 0.5);
+                      try {
+                        if (Number.isFinite(jumpTo) && jumpTo > video.currentTime) {
+                          video.currentTime = jumpTo;
+                        }
+                      } catch {}
+                    }
+                    if (hls.currentLevel > 0) {
+                      hls.nextLevel = hls.currentLevel - 1;
+                      if (dualMode) hls.autoLevelCapping = hls.currentLevel - 1;
+                    }
+                  }
+                  if (bufferStallCount >= 5 && mediaRecoveryAttempts < 2) {
+                    bufferStallCount = 0;
+                    mediaRecoveryAttempts += 1;
+                    hls.recoverMediaError();
+                  }
+                  return;
+                }
+                if (
+                  data.details === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR ||
+                  data.details === Hls.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR
+                ) {
+                  // Try stepping to an AVC level if a 50fps HEVC track failed in MSE
+                  const avcIdx = hls.levels.findIndex((l) => /avc1/i.test(l.videoCodec || l.codecSet || ''));
+                  if (avcIdx >= 0 && avcIdx !== hls.currentLevel) {
+                    hls.currentLevel = avcIdx;
+                    hls.autoLevelCapping = avcIdx;
+                    return;
+                  }
+                  clearWatchdog();
+                  tryFallbackOrFailRef.current(`Codec không tương thích trên trình phát web (${data.details})`, false);
+                }
+                return;
+              }
+
               if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveryAttempts < 2) {
                 mediaRecoveryAttempts += 1;
                 hls.recoverMediaError();
@@ -960,6 +1160,10 @@ export function VideoPlayer({
     return () => {
       cancelled = true;
       abortCtrl.abort();
+      if (stallMonitorId !== null) {
+        window.clearInterval(stallMonitorId);
+        stallMonitorId = null;
+      }
       void exoStateSub?.remove();
       void exoQualSub?.remove();
       // Tear down engines synchronously via serialized chain; only reset <video> here if unmounting (not superseded)
@@ -986,7 +1190,9 @@ export function VideoPlayer({
     revealHud,
     findNextBestUntriedSource,
     onSelectSource,
-    isRadio
+    isRadio,
+    dualMode,
+    startupDelayMs
   ]);
 
   // Apply manual quality selection (#8)
@@ -1002,6 +1208,7 @@ export function VideoPlayer({
       }
 
       if (hlsRef.current) {
+        hlsRef.current.autoLevelCapping = -1;
         hlsRef.current.currentLevel = qId === 'auto' ? -1 : Number(qId);
         return;
       }
@@ -1009,10 +1216,15 @@ export function VideoPlayer({
       if (shakaRef.current) {
         if (qId === 'auto') {
           shakaRef.current.configure({
-            abr: { enabled: true, defaultBandwidthEstimate: 25_000_000, restrictToElementSize: false }
+            abr: {
+              enabled: true,
+              defaultBandwidthEstimate: dualMode ? 5_000_000 : 25_000_000,
+              restrictToElementSize: dualMode,
+              restrictions: { maxHeight: Infinity }
+            }
           });
         } else {
-          shakaRef.current.configure({ abr: { enabled: false } });
+          shakaRef.current.configure({ abr: { enabled: false, restrictions: { maxHeight: Infinity } } });
           const matches = shakaRef.current
             .getVariantTracks()
             .filter((t) => t.height === height)
@@ -1021,7 +1233,7 @@ export function VideoPlayer({
         }
       }
     },
-    [nativeActive, revealHud]
+    [nativeActive, revealHud, dualMode]
   );
 
   // Sync browser fullscreen state

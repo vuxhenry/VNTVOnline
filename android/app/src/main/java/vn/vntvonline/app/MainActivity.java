@@ -31,11 +31,15 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends BridgeActivity {
     private static final long DOUBLE_BACK_EXIT_WINDOW_MS = 2500L;
@@ -518,6 +522,10 @@ public class MainActivity extends BridgeActivity {
                 }
             }
 
+            String finalUrl = conn.getURL() != null ? conn.getURL().toString() : targetUrl;
+            corsHeaders.put("X-Final-Url", finalUrl);
+            corsHeaders.put("Access-Control-Expose-Headers", "X-Final-Url, Content-Range, Accept-Ranges");
+
             if (conn.getHeaderField("Content-Range") != null) {
                 corsHeaders.put("Content-Range", conn.getHeaderField("Content-Range"));
             }
@@ -528,9 +536,115 @@ public class MainActivity extends BridgeActivity {
 
             InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             if (stream == null) stream = new ByteArrayInputStream(new byte[0]);
+
+            // Rewrite relative URLs inside HLS (.m3u8) and DASH (.mpd) manifests against the final redirected URL
+            // so WebView hls.js/Shaka in Dual-Screen mode never resolves relative chunks against http://localhost/!
+            String lowerMime = mimeType.toLowerCase();
+            String lowerFinal = finalUrl.toLowerCase();
+            boolean isHlsManifest =
+                code >= 200 && code < 300 &&
+                (lowerMime.contains("mpegurl") || lowerFinal.contains(".m3u8"));
+            boolean isDashManifest =
+                code >= 200 && code < 300 &&
+                (lowerMime.contains("dash+xml") || lowerFinal.contains(".mpd"));
+
+            if (isHlsManifest || isDashManifest) {
+                byte[] rawBytes = readStreamCapped(stream, 1024 * 1024);
+                try { stream.close(); } catch (Exception ignored) {}
+                String body = new String(rawBytes, StandardCharsets.UTF_8);
+                String rewritten = isHlsManifest
+                    ? rewriteHlsPlaylistUrls(body, finalUrl)
+                    : rewriteDashManifestBaseUrl(body, finalUrl);
+                byte[] outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
+                return new WebResourceResponse(mimeType, "UTF-8", code, reason, corsHeaders, new ByteArrayInputStream(outBytes));
+            }
+
             return new WebResourceResponse(mimeType, encoding, code, reason, corsHeaders, stream);
         } catch (Exception e) {
             return new WebResourceResponse("text/plain", "UTF-8", 502, "Bad Gateway", corsHeaders, new ByteArrayInputStream(("Proxy error: " + e.getMessage()).getBytes()));
+        }
+    }
+
+    private byte[] readStreamCapped(InputStream in, int maxBytes) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            int toWrite = Math.min(n, maxBytes - total);
+            if (toWrite > 0) {
+                out.write(buf, 0, toWrite);
+                total += toWrite;
+            }
+            if (total >= maxBytes) break;
+        }
+        return out.toByteArray();
+    }
+
+    private static final Pattern HLS_URI_ATTR_PATTERN = Pattern.compile("URI=\"([^\"]+)\"");
+
+    private String rewriteHlsPlaylistUrls(String playlist, String baseUrlStr) {
+        if (playlist == null || !playlist.contains("#EXTM3U")) return playlist != null ? playlist : "";
+        try {
+            URL baseUrl = new URL(baseUrlStr);
+            String[] lines = playlist.split("\\r?\\n");
+            StringBuilder sb = new StringBuilder(playlist.length() + 512);
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) {
+                    sb.append('\n');
+                    continue;
+                }
+                if (trimmed.startsWith("#")) {
+                    if (trimmed.contains("URI=\"")) {
+                        Matcher m = HLS_URI_ATTR_PATTERN.matcher(line);
+                        StringBuffer rep = new StringBuffer();
+                        while (m.find()) {
+                            String rawUri = m.group(1);
+                            String absUri = resolveUrlSafe(baseUrl, rawUri);
+                            m.appendReplacement(rep, Matcher.quoteReplacement("URI=\"" + absUri + "\""));
+                        }
+                        m.appendTail(rep);
+                        sb.append(rep);
+                    } else {
+                        sb.append(line);
+                    }
+                } else {
+                    sb.append(resolveUrlSafe(baseUrl, trimmed));
+                }
+                if (i < lines.length - 1) sb.append('\n');
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return playlist;
+        }
+    }
+
+    private String rewriteDashManifestBaseUrl(String mpd, String baseUrlStr) {
+        if (mpd == null || !mpd.contains("<MPD") || mpd.contains("<BaseURL")) return mpd != null ? mpd : "";
+        try {
+            int slashIdx = baseUrlStr.lastIndexOf('/');
+            if (slashIdx <= 8) return mpd;
+            String baseDir = baseUrlStr.substring(0, slashIdx + 1)
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;");
+            int mpdClose = mpd.indexOf('>', mpd.indexOf("<MPD"));
+            if (mpdClose > 0) {
+                return mpd.substring(0, mpdClose + 1) + "\n  <BaseURL>" + baseDir + "</BaseURL>" + mpd.substring(mpdClose + 1);
+            }
+        } catch (Exception ignored) {}
+        return mpd;
+    }
+
+    private String resolveUrlSafe(URL baseUrl, String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("data:")) return raw;
+        try {
+            return new URL(baseUrl, raw).toString();
+        } catch (Exception ignored) {
+            return raw;
         }
     }
 
