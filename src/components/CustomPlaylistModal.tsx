@@ -9,14 +9,16 @@ import {
   Link2,
   Loader2,
   Lock,
+  Moon,
   Plus,
+  Ratio,
   RefreshCw,
   Settings,
   Trash2,
   Unlock,
   X
 } from 'lucide-react';
-import type { CustomPlaylist } from '../types';
+import type { AspectRatioMode, CustomPlaylist } from '../types';
 import { detectDeviceFormFactor } from '../utils/device';
 import {
   APP_VERSION,
@@ -38,6 +40,10 @@ interface CustomPlaylistModalProps {
   autoSyncOnStartup: boolean;
   autoAppUpdate: boolean;
   syncState: 'idle' | 'syncing' | 'done' | 'error';
+  aspectMode: AspectRatioMode;
+  sleepRemainingMin: number | null;
+  onSelectAspectMode: (mode: AspectRatioMode) => void;
+  onSetSleepMinutes: (minutes: number) => void;
   onToggleExoPlayer: (enabled: boolean) => void;
   onToggleAutoSync: (enabled: boolean) => void;
   onToggleAutoAppUpdate: (enabled: boolean) => void;
@@ -50,6 +56,15 @@ interface CustomPlaylistModalProps {
 }
 
 const PIN_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'DEL', '0', 'OK'] as const;
+
+const ASPECT_OPTIONS: Array<{ id: AspectRatioMode; label: string }> = [
+  { id: 'fit', label: 'Vừa màn hình' },
+  { id: 'fill', label: 'Phủ kín (Zoom)' },
+  { id: '16:9', label: '16:9' },
+  { id: '4:3', label: '4:3' }
+];
+
+const SLEEP_OPTIONS = [0, 15, 30, 60, 90] as const;
 
 type VirtualKeyboardTarget = 'm3u-name' | 'm3u-url';
 
@@ -75,6 +90,10 @@ export function CustomPlaylistModal({
   autoSyncOnStartup,
   autoAppUpdate,
   syncState,
+  aspectMode,
+  sleepRemainingMin,
+  onSelectAspectMode,
+  onSetSleepMinutes,
   onToggleExoPlayer,
   onToggleAutoSync,
   onToggleAutoAppUpdate,
@@ -1072,9 +1091,73 @@ export function CustomPlaylistModal({
             </>
           )}
 
-          {/* TAB 2: Startup Auto-Update, Cloud Sync, ExoPlayer & App Updates */}
+          {/* TAB 2: Display, Sleep Timer, Startup Auto-Update, Cloud Sync, ExoPlayer & App Updates */}
           {tab === 'system' && (
             <div className="space-y-4">
+              {/* Aspect Ratio & Sleep Timer */}
+              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                    <Ratio className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>Tỷ lệ khung hình</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {ASPECT_OPTIONS.map((opt) => {
+                      const active = aspectMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-modal-focus="true"
+                          onClick={() => onSelectAspectMode(opt.id)}
+                          className={`tv-focus px-2.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                            active
+                              ? 'bg-rose-600 border-rose-400 text-white'
+                              : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/10 text-slate-200'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                      <Moon className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>Hẹn giờ tắt ứng dụng</span>
+                    </div>
+                    {sleepRemainingMin !== null && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-[11px] font-mono font-bold text-amber-200">
+                        Còn {sleepRemainingMin} phút
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                    {SLEEP_OPTIONS.map((mins) => {
+                      const active = mins === 0 ? sleepRemainingMin === null : false;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          data-modal-focus="true"
+                          onClick={() => onSetSleepMinutes(mins)}
+                          className={`tv-focus px-2 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                            active
+                              ? 'bg-rose-600 border-rose-400 text-white'
+                              : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/10 text-slate-200'
+                          }`}
+                        >
+                          {mins === 0 ? 'Tắt' : `${mins} phút`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               {/* Auto-sync channel list & Cloud Catalog */}
               <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

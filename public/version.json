@@ -1,6 +1,6 @@
 {
-  "version": "4.0.3",
-  "versionCode": 13,
+  "version": "4.1.0",
+  "versionCode": 14,
   "apkUrl": "https://raw.githubusercontent.com/vuxhenry/VNTVOnline/main/releases/VNTVOnline.apk",
-  "changelog": "VNTVOnline v4.0.3: Khắc phục triệt để lỗi treo không tải kênh khi chuyển sang chế độ xem 2 kênh với kênh 50fps trên máy tính bảng, điện thoại, Google TV & Web (đồng bộ dừng hẳn ExoPlayer trước khi bật 2 kênh, tối ưu đệm MSE & phục hồi đứng hình 50fps, viết lại đường dẫn proxy sau redirect .m3u8/.mpd); đồng thời ẩn mã PIN mặc định trên giao diện, bỏ nút đặt lại PIN và hỗ trợ nhập mã 9999 để đặt lại mã PIN ban đầu."
+  "changelog": "VNTVOnline v4.1.0: Thêm thanh lọc nhóm kênh nhanh (bấm ←/→ trên Google TV để chuyển nhóm tức thì, đưa nhóm Phim & Giải trí lên trước HTV & HTVC), thêm tùy chọn Tỷ lệ khung hình (Vừa/Phủ kín/16:9/4:3) và Hẹn giờ tắt trong Cấu hình, hỗ trợ cửa sổ nổi hệ thống Android (System PiP) cho điện thoại & máy tính bảng, chọn ngôn ngữ âm thanh/phụ đề cho kênh song ngữ, tự động kết nối lại khi mạng chập chờn và sửa sắc nét 4 cạnh viền khung chọn kênh."
 }

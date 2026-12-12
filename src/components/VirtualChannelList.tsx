@@ -359,7 +359,7 @@ export const VirtualChannelList = forwardRef<VirtualChannelListHandle, VirtualCh
                     height: `${rowHeight}px`,
                     paddingBottom: `${rowGap}px`,
                     transform: `translate3d(0, ${actualIndex * rowHeight}px, 0)`,
-                    contain: 'layout style paint'
+                    contain: 'layout style'
                   }}
                 >
                   <ChannelCard
@@ -405,7 +405,7 @@ export const VirtualChannelList = forwardRef<VirtualChannelListHandle, VirtualCh
                   height: `${rowHeight}px`,
                   paddingBottom: `${rowGap}px`,
                   transform: `translate3d(0, ${actualIndex * rowHeight}px, 0)`,
-                  contain: 'layout style paint'
+                  contain: 'layout style'
                 }}
               >
                 <ChannelCard

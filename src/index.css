@@ -67,6 +67,11 @@ html.device-tv .animate-pulse {
   outline-offset: 2px;
   box-shadow: 0 0 0 6px rgba(244, 63, 94, 0.22);
 }
+[data-channel-item="true"].tv-focus:focus-visible {
+  outline: 2px solid #fb7185;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.45);
+}
 html.device-tv .tv-focus:focus-visible,
 html.device-tv .tv-focus:focus {
   outline: 2px solid #fb7185;

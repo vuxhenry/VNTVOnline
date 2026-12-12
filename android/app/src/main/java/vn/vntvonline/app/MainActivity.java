@@ -1,7 +1,9 @@
 package vn.vntvonline.app;
 
+import android.app.PictureInPictureParams;
 import android.app.UiModeManager;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.media.AudioManager;
@@ -9,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.util.Rational;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -55,6 +58,7 @@ public class MainActivity extends BridgeActivity {
     private String deviceFormFactor = "phone";
     private volatile boolean textInputActive = false;
     private volatile boolean overlayOpen = false;
+    private volatile boolean playbackActive = false;
     private long lastBackPressMs = 0L;
     private long lastAnyBackPressMs = 0L;
     private long lastOverlayEscapeMs = 0L;
@@ -245,6 +249,31 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private boolean isSystemPipEligible() {
+        if ("tv".equals(deviceFormFactor) || webViewCrashed || isExiting) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        try {
+            return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean enterSystemPipInternal() {
+        if (!isSystemPipEligible()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                PictureInPictureParams params = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build();
+                return enterPictureInPictureMode(params);
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
@@ -252,8 +281,29 @@ public class MainActivity extends BridgeActivity {
             suppressUserLeaveExitOnce = false;
             return;
         }
-        // Immediately silence & pause playback in <1ms without blocking the UI thread so HOME works instantaneously!
+        // On Phone & Tablet (Android 8+), smoothly shrink playing TV stream into Android floating System PiP on Home/App-Switch!
+        if (isSystemPipEligible() && (playbackActive || NativePlayerPlugin.isActivelyPlaying())) {
+            if (enterSystemPipInternal()) {
+                return;
+            }
+        }
+        // On Google TV (or when nothing is playing): silence & pause playback in <1ms so HOME works instantaneously!
         NativePlayerPlugin.pauseActivePlaybackImmediately();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (!webViewCrashed && getBridge() != null && getBridge().getWebView() != null) {
+            try {
+                getBridge().getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('vntv-system-pip',{detail:{active:"
+                        + (isInPictureInPictureMode ? "true" : "false")
+                        + "}}));",
+                    null
+                );
+            } catch (Exception ignored) {}
+        }
     }
 
     @Override
@@ -451,6 +501,23 @@ public class MainActivity extends BridgeActivity {
             if (!open) {
                 lastOverlayEscapeMs = 0L;
             }
+        }
+
+        @JavascriptInterface
+        public void setPlaybackActive(boolean active) {
+            playbackActive = active;
+        }
+
+        @JavascriptInterface
+        public boolean isSystemPipSupported() {
+            return isSystemPipEligible();
+        }
+
+        @JavascriptInterface
+        public boolean enterSystemPip() {
+            if (!isSystemPipEligible()) return false;
+            runOnUiThread(() -> enterSystemPipInternal());
+            return true;
         }
 
         @JavascriptInterface

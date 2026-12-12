@@ -5,8 +5,10 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,6 +21,7 @@ import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
@@ -55,6 +58,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONArray;
@@ -70,7 +74,18 @@ public class NativePlayerPlugin extends Plugin {
     private PlayerView playerView;
     private boolean wasPlayingBeforeStop = false;
     private boolean firstFrameRendered = false;
+    private String currentAspectMode = "fit";
     private final AtomicLong playSeq = new AtomicLong(0);
+
+    public static boolean isActivelyPlaying() {
+        NativePlayerPlugin instance = activeInstance.get();
+        if (instance == null || instance.exoPlayer == null) return false;
+        try {
+            return instance.exoPlayer.getPlayWhenReady();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
 
     @Override
     public void load() {
@@ -136,6 +151,10 @@ public class NativePlayerPlugin extends Plugin {
         final JSObject clearKeysObj = call.getObject("clearKeys");
         final JSObject headersObj = call.getObject("headers");
         final float volume = call.getFloat("volume", 1.0f);
+        final String aspectMode = call.getString("aspectMode", currentAspectMode);
+        if (aspectMode != null && !aspectMode.isEmpty()) {
+            currentAspectMode = aspectMode;
+        }
         final long mySeq = playSeq.incrementAndGet();
 
         getActivity().runOnUiThread(() -> {
@@ -243,6 +262,7 @@ public class NativePlayerPlugin extends Plugin {
                 // but keep WebView opaque (#090b10 + loading UI) until first video frame renders!
                 if (playerView != null) {
                     playerView.setVisibility(View.VISIBLE);
+                    applyAspectRatioToView(currentAspectMode);
                     playerView.setPlayer(exoPlayer);
                     playerView.onResume();
                 }
@@ -291,6 +311,7 @@ public class NativePlayerPlugin extends Plugin {
                     public void onTracksChanged(Tracks tracks) {
                         if (mySeq != playSeq.get() || exoPlayer != currentPlayer) return;
                         emitQualities(tracks);
+                        emitAudioAndSubtitleTracks(tracks);
                     }
 
                     @Override
@@ -436,6 +457,75 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setAspectRatio(PluginCall call) {
+        final String mode = call.getString("mode", "fit");
+        currentAspectMode = mode != null ? mode : "fit";
+        getActivity().runOnUiThread(() -> {
+            applyAspectRatioToView(currentAspectMode);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setAudioTrack(PluginCall call) {
+        final String id = call.getString("id", "auto");
+        getActivity().runOnUiThread(() -> {
+            if (exoPlayer != null) {
+                TrackSelectionParameters.Builder builder = exoPlayer.getTrackSelectionParameters().buildUpon();
+                builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO);
+                if (id != null && id.contains(":")) {
+                    try {
+                        String[] parts = id.split(":");
+                        int gIdx = Integer.parseInt(parts[0]);
+                        int tIdx = Integer.parseInt(parts[1]);
+                        List<Tracks.Group> groups = exoPlayer.getCurrentTracks().getGroups();
+                        if (gIdx >= 0 && gIdx < groups.size()) {
+                            Tracks.Group g = groups.get(gIdx);
+                            if (g.getType() == C.TRACK_TYPE_AUDIO && tIdx >= 0 && tIdx < g.length) {
+                                builder.addOverride(new TrackSelectionOverride(g.getMediaTrackGroup(), tIdx));
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+                exoPlayer.setTrackSelectionParameters(builder.build());
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setSubtitleTrack(PluginCall call) {
+        final String id = call.getString("id", "off");
+        getActivity().runOnUiThread(() -> {
+            if (exoPlayer != null) {
+                TrackSelectionParameters.Builder builder = exoPlayer.getTrackSelectionParameters().buildUpon();
+                builder.clearOverridesOfType(C.TRACK_TYPE_TEXT);
+                if (id == null || "off".equalsIgnoreCase(id)) {
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
+                } else {
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
+                    if (id.contains(":")) {
+                        try {
+                            String[] parts = id.split(":");
+                            int gIdx = Integer.parseInt(parts[0]);
+                            int tIdx = Integer.parseInt(parts[1]);
+                            List<Tracks.Group> groups = exoPlayer.getCurrentTracks().getGroups();
+                            if (gIdx >= 0 && gIdx < groups.size()) {
+                                Tracks.Group g = groups.get(gIdx);
+                                if (g.getType() == C.TRACK_TYPE_TEXT && tIdx >= 0 && tIdx < g.length) {
+                                    builder.addOverride(new TrackSelectionOverride(g.getMediaTrackGroup(), tIdx));
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+                exoPlayer.setTrackSelectionParameters(builder.build());
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void getQualities(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             JSObject ret = new JSObject();
@@ -528,6 +618,89 @@ public class NativePlayerPlugin extends Plugin {
                 old.release();
             } catch (Exception ignored) {}
         }
+    }
+
+    private void applyAspectRatioToView(String mode) {
+        if (playerView == null) return;
+        String m = mode != null ? mode : "fit";
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Gravity.CENTER
+        );
+        if ("fill".equals(m)) {
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+        } else if ("16:9".equals(m)) {
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+        } else if ("4:3".equals(m)) {
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+            try {
+                DisplayMetrics dm = getContext().getResources().getDisplayMetrics();
+                int targetW = Math.min(dm.widthPixels, Math.round(dm.heightPixels * 4f / 3f));
+                lp = new FrameLayout.LayoutParams(targetW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+            } catch (Exception ignored) {}
+        } else {
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        }
+        playerView.setLayoutParams(lp);
+        playerView.requestLayout();
+    }
+
+    private String formatLanguageLabel(String lang, String rawLabel, int fallbackNum, String prefix) {
+        if (rawLabel != null && !rawLabel.trim().isEmpty()) {
+            return rawLabel.trim();
+        }
+        if (lang != null && !lang.trim().isEmpty() && !"und".equalsIgnoreCase(lang.trim())) {
+            String lc = lang.trim().toLowerCase(Locale.ROOT);
+            if (lc.startsWith("vi")) return "Tiếng Việt";
+            if (lc.startsWith("en")) return "Tiếng Anh";
+            if (lc.startsWith("ko")) return "Tiếng Hàn";
+            if (lc.startsWith("zh")) return "Tiếng Trung";
+            if (lc.startsWith("ja")) return "Tiếng Nhật";
+            if (lc.startsWith("fr")) return "Tiếng Pháp";
+            if (lc.startsWith("th")) return "Tiếng Thái";
+            try {
+                Locale loc = Locale.forLanguageTag(lang.trim());
+                String disp = loc.getDisplayLanguage(new Locale("vi"));
+                if (disp != null && !disp.isEmpty()) return disp;
+            } catch (Exception ignored) {}
+            return lang.toUpperCase(Locale.ROOT);
+        }
+        return prefix + " #" + fallbackNum;
+    }
+
+    private void emitAudioAndSubtitleTracks(Tracks tracks) {
+        JSArray audioArr = new JSArray();
+        JSArray subArr = new JSArray();
+        List<Tracks.Group> groups = tracks.getGroups();
+        int audioCount = 0;
+        int subCount = 0;
+        for (int gIdx = 0; gIdx < groups.size(); gIdx++) {
+            Tracks.Group group = groups.get(gIdx);
+            int type = group.getType();
+            if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
+            for (int tIdx = 0; tIdx < group.length; tIdx++) {
+                if (!group.isTrackSupported(tIdx)) continue;
+                Format f = group.getTrackFormat(tIdx);
+                JSObject o = new JSObject();
+                o.put("id", gIdx + ":" + tIdx);
+                if (f.language != null) o.put("language", f.language);
+                o.put("selected", group.isTrackSelected(tIdx));
+                if (type == C.TRACK_TYPE_AUDIO) {
+                    audioCount++;
+                    o.put("label", formatLanguageLabel(f.language, f.label, audioCount, "Âm thanh"));
+                    audioArr.put(o);
+                } else {
+                    subCount++;
+                    o.put("label", formatLanguageLabel(f.language, f.label, subCount, "Phụ đề"));
+                    subArr.put(o);
+                }
+            }
+        }
+        JSObject ev = new JSObject();
+        ev.put("audioTracks", audioArr);
+        ev.put("subtitleTracks", subArr);
+        notifyListeners("tracksChanged", ev);
     }
 
     private void emitQualities(Tracks tracks) {
@@ -634,15 +807,18 @@ public class NativePlayerPlugin extends Plugin {
     @Override
     protected void handleOnStop() {
         if (getActivity() != null) {
-            getActivity().runOnUiThread(() -> {
-                if (exoPlayer != null) {
-                    wasPlayingBeforeStop = exoPlayer.getPlayWhenReady();
-                    exoPlayer.setPlayWhenReady(false);
-                }
-                if (playerView != null) {
-                    playerView.onPause();
-                }
-            });
+            boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && getActivity().isInPictureInPictureMode();
+            if (!inPip) {
+                getActivity().runOnUiThread(() -> {
+                    if (exoPlayer != null) {
+                        wasPlayingBeforeStop = exoPlayer.getPlayWhenReady();
+                        exoPlayer.setPlayWhenReady(false);
+                    }
+                    if (playerView != null) {
+                        playerView.onPause();
+                    }
+                });
+            }
         }
         super.handleOnStop();
     }

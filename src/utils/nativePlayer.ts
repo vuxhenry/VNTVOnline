@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import type { VideoQualityLevel } from '../types';
+import type { AspectRatioMode, AudioTrackOption, SubtitleTrackOption, VideoQualityLevel } from '../types';
 
 export interface NativePlayerPlugin {
   isAvailable(): Promise<{ available: boolean }>;
@@ -9,11 +9,15 @@ export interface NativePlayerPlugin {
     clearKeys?: Record<string, string>;
     headers?: Record<string, string>;
     volume?: number;
+    aspectMode?: AspectRatioMode;
   }): Promise<void>;
   stop(): Promise<void>;
   setPaused(options: { paused: boolean }): Promise<void>;
   setVolume(options: { volume: number }): Promise<void>;
   setQuality(options: { height: number }): Promise<void>;
+  setAspectRatio(options: { mode: AspectRatioMode }): Promise<void>;
+  setAudioTrack(options: { id: string }): Promise<void>;
+  setSubtitleTrack(options: { id: string }): Promise<void>;
   getQualities(): Promise<{ qualities: VideoQualityLevel[] }>;
   addListener(
     eventName: 'playerState',
@@ -22,6 +26,10 @@ export interface NativePlayerPlugin {
   addListener(
     eventName: 'qualitiesChanged',
     listenerFunc: (data: { qualities: VideoQualityLevel[] }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'tracksChanged',
+    listenerFunc: (data: { audioTracks: AudioTrackOption[]; subtitleTracks: SubtitleTrackOption[] }) => void
   ): Promise<PluginListenerHandle>;
 }
 

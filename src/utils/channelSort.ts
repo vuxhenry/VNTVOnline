@@ -3,13 +3,13 @@ import { rankChannelSources } from './sourceQuality';
 
 /**
  * Authoritative VNTVOnline channel display order:
- * VTV -> VTVcab -> HTV & HTVC -> Phim & Giải trí -> Thể thao & Sự kiện -> Quốc tế -> Địa phương -> SCTV -> Thiếu nhi -> Radio
+ * VTV -> VTVcab -> Phim & Giải trí -> HTV & HTVC -> Thể thao & Sự kiện -> Quốc tế -> Địa phương -> SCTV -> Thiếu nhi -> Radio
  */
 export const CATEGORY_ORDER = [
   'VTV',
   'VTVcab',
-  'HTV & HTVC',
   'Phim & Giải trí',
+  'HTV & HTVC',
   'Thể thao & Sự kiện',
   'Quốc tế',
   'Địa phương',

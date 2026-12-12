@@ -6,6 +6,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Moon,
   PictureInPicture2,
   Search,
   Settings,
@@ -17,7 +18,7 @@ import {
   X
 } from 'lucide-react';
 import catalogRaw from './data/channels.json';
-import type { CatalogData, Channel, CustomPlaylist, DualLayoutMode, PipCorner } from './types';
+import type { AspectRatioMode, CatalogData, Channel, CustomPlaylist, DualLayoutMode, PipCorner } from './types';
 import { fetchAndMergeRemoteM3Us, fetchCustomM3UPlaylist } from './utils/streamResolver';
 import { adjustNativeSystemVolume, detectDeviceFormFactor } from './utils/device';
 import { fetchEpgStore, getChannelEpg, type EpgStore } from './utils/epgService';
@@ -40,7 +41,7 @@ import {
   type UpdateInfo,
   type UpdateProgressEvent
 } from './utils/updateChecker';
-import { isAdultChannel, sortChannelsByCategory } from './utils/channelSort';
+import { CATEGORY_ORDER, isAdultChannel, sortChannelsByCategory } from './utils/channelSort';
 import { useTouchGestures } from './hooks/useTouchGestures';
 import { VideoPlayer } from './components/VideoPlayer';
 import { VirtualChannelList, type VirtualChannelListHandle } from './components/VirtualChannelList';
@@ -49,6 +50,7 @@ import { CustomPlaylistModal } from './components/CustomPlaylistModal';
 const catalog = catalogRaw as CatalogData;
 
 const STORAGE_FAV_KEY = 'vntvonline_favorites_v1';
+const STORAGE_ASPECT_KEY = 'vntvonline_aspect_mode_v1';
 const STORAGE_LAST_KEY = 'vntvonline_last_channel_v1';
 const STORAGE_LAST_SECOND_KEY = 'vntvonline_last_channel_2_v1';
 const STORAGE_DUAL_KEY = 'vntvonline_dual_mode_v1';
@@ -133,6 +135,14 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
+const ASPECT_CYCLE: AspectRatioMode[] = ['fit', 'fill', '16:9', '4:3'];
+const ASPECT_OSD_LABELS: Record<AspectRatioMode, string> = {
+  fit: 'Vừa màn hình',
+  fill: 'Phủ kín (Zoom)',
+  '16:9': 'Tỷ lệ 16:9',
+  '4:3': 'Tỷ lệ 4:3'
+};
+
 const PIP_CORNER_CLASSES: Record<PipCorner, string> = {
   br: 'bottom-4 right-4',
   bl: 'bottom-4 left-4',
@@ -184,7 +194,21 @@ export function App() {
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
   const [startupSyncBanner, setStartupSyncBanner] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('__ALL__');
   const [favorites, setFavorites] = useState<string[]>(() => loadJson<string[]>(STORAGE_FAV_KEY, []));
+  const [aspectMode, setAspectMode] = useState<AspectRatioMode>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_ASPECT_KEY) as AspectRatioMode | null;
+      return saved && ASPECT_CYCLE.includes(saved) ? saved : 'fit';
+    } catch {
+      return 'fit';
+    }
+  });
+  const [sleepEndMs, setSleepEndMs] = useState<number | null>(null);
+  const [sleepRemainingMin, setSleepRemainingMin] = useState<number | null>(null);
+  const [sleepTriggered, setSleepTriggered] = useState<boolean>(false);
+  const [quickToast, setQuickToast] = useState<string>('');
+  const [inSystemPip, setInSystemPip] = useState<boolean>(false);
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle');
   const [syncMessage, setSyncMessage] = useState<string>('');
 
@@ -208,6 +232,9 @@ export function App() {
   const slotOsdTimerRef = useRef<number | null>(null);
   const numTimerRef = useRef<number | null>(null);
   const exitHintTimerRef = useRef<number | null>(null);
+  const quickToastTimerRef = useRef<number | null>(null);
+  const sleepWarnedRef = useRef<boolean>(false);
+  const catBarRef = useRef<HTMLDivElement>(null);
 
   // Unified single full channel list — baseChannels is already canonically sorted!
   const channels = useMemo(() => {
@@ -393,7 +420,93 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist last watched non-private channels & dual settings
+  // Listen for native Android System PiP mode transitions (Phone & Tablet)
+  useEffect(() => {
+    const onSystemPip = (ev: Event) => {
+      const active = Boolean((ev as CustomEvent<{ active?: boolean }>)?.detail?.active);
+      setInSystemPip(active);
+      if (active) {
+        setLeftDrawerOpen(false);
+        setPlaylistModalOpen(false);
+        setHudVisible(false);
+      }
+    };
+    window.addEventListener('vntv-system-pip', onSystemPip);
+    return () => window.removeEventListener('vntv-system-pip', onSystemPip);
+  }, []);
+
+  const showQuickToast = useCallback((msg: string, durationMs = 2200) => {
+    setQuickToast(msg);
+    if (quickToastTimerRef.current) window.clearTimeout(quickToastTimerRef.current);
+    quickToastTimerRef.current = window.setTimeout(() => setQuickToast(''), durationMs);
+  }, []);
+
+  const handleSelectAspectMode = useCallback(
+    (next: AspectRatioMode) => {
+      setAspectMode(next);
+      try {
+        localStorage.setItem(STORAGE_ASPECT_KEY, next);
+      } catch {}
+      showQuickToast(`Tỷ lệ khung hình: ${ASPECT_OSD_LABELS[next]}`, 1800);
+    },
+    [showQuickToast]
+  );
+
+  const handleSetSleepMinutes = useCallback(
+    (minutes: number) => {
+      sleepWarnedRef.current = false;
+      setSleepTriggered(false);
+      if (minutes <= 0) {
+        setSleepEndMs(null);
+        setSleepRemainingMin(null);
+        showQuickToast('Đã tắt hẹn giờ tắt ứng dụng', 2000);
+        return;
+      }
+      const target = Date.now() + minutes * 60 * 1000;
+      setSleepEndMs(target);
+      setSleepRemainingMin(minutes);
+      showQuickToast(`Hẹn giờ tắt sau ${minutes} phút`, 2200);
+    },
+    [showQuickToast]
+  );
+
+  // Sleep Timer countdown & clean shutdown engine
+  useEffect(() => {
+    if (sleepEndMs === null) {
+      setSleepRemainingMin(null);
+      return;
+    }
+    const check = () => {
+      const diffMs = sleepEndMs - Date.now();
+      if (diffMs <= 0) {
+        setSleepEndMs(null);
+        setSleepRemainingMin(null);
+        void stopNativePlayerShared();
+        document.querySelectorAll('video').forEach((v) => {
+          try {
+            v.pause();
+          } catch {}
+        });
+        if (window.VNTVNative?.exitApp) {
+          window.VNTVNative.exitApp();
+        } else {
+          setSleepTriggered(true);
+        }
+        return;
+      }
+      const minsLeft = Math.max(1, Math.ceil(diffMs / 60000));
+      setSleepRemainingMin(minsLeft);
+      if (diffMs <= 60_000 && !sleepWarnedRef.current) {
+        sleepWarnedRef.current = true;
+        showQuickToast('Ứng dụng sẽ tự tắt sau 1 phút', 5000);
+      }
+    };
+    check();
+    const id = window.setInterval(check, 15000);
+    return () => window.clearInterval(id);
+  }, [sleepEndMs, showQuickToast]);
+
+  // Persist last watched non-private channel
   useEffect(() => {
     if (primaryChannel?.id && !primaryChannel.isPrivate) {
       try {
@@ -417,7 +530,44 @@ export function App() {
     } catch {}
   }, [dualMode, dualLayout]);
 
-  // Single unified filtered channel list (search only — no group tabs)
+  // Dynamic compact category tabs: All, Favorites, plus canonical categories
+  const categoryTabs = useMemo(() => {
+    const tabs: Array<{ id: string; label: string }> = [{ id: '__ALL__', label: 'Tất cả' }];
+    const channelIdSet = new Set(channels.map((c) => c.id));
+    if (favorites.some((id) => channelIdSet.has(id))) {
+      tabs.push({ id: '__FAV__', label: '★ Yêu thích' });
+    }
+    const seen = new Set<string>();
+    for (const ch of channels) {
+      if (ch.category) seen.add(ch.category);
+    }
+    const orderMap = new Map<string, number>(CATEGORY_ORDER.map((c, i) => [c, i]));
+    const orderedCats = Array.from(seen).sort((a, b) => {
+      const ia = orderMap.has(a) ? orderMap.get(a)! : a.startsWith('🔒') ? 999 : 500;
+      const ib = orderMap.has(b) ? orderMap.get(b)! : b.startsWith('🔒') ? 999 : 500;
+      if (ia !== ib) return ia - ib;
+      return a.localeCompare(b, 'vi');
+    });
+    for (const cat of orderedCats) {
+      tabs.push({ id: cat, label: cat });
+    }
+    return tabs;
+  }, [channels, favorites]);
+
+  // Reset selectedCategory if it no longer exists (e.g. after locking adult channels)
+  useEffect(() => {
+    if (selectedCategory !== '__ALL__' && !categoryTabs.some((t) => t.id === selectedCategory)) {
+      setSelectedCategory('__ALL__');
+    }
+  }, [selectedCategory, categoryTabs]);
+
+  // Scroll active category tab into view cleanly
+  useEffect(() => {
+    const activeChip = catBarRef.current?.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(selectedCategory)}"]`);
+    activeChip?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [selectedCategory, leftDrawerOpen]);
+
+  // Filtered channel list: search across ALL channels when query is non-empty, otherwise filter by category tab
   const filteredChannels = useMemo(() => {
     const q = searchQuery
       .trim()
@@ -425,15 +575,23 @@ export function App() {
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
 
-    if (!q) return channels;
-    return channels.filter((ch) => {
-      const hay = `${ch.number} ${ch.title} ${ch.category} ${ch.tvgId}`
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [channels, searchQuery]);
+    if (q) {
+      return channels.filter((ch) => {
+        const hay = `${ch.number} ${ch.title} ${ch.category} ${ch.tvgId}`
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    }
+
+    if (selectedCategory === '__ALL__') return channels;
+    if (selectedCategory === '__FAV__') {
+      const favSet = new Set(favorites);
+      return channels.filter((ch) => favSet.has(ch.id));
+    }
+    return channels.filter((ch) => ch.category === selectedCategory);
+  }, [channels, searchQuery, selectedCategory, favorites]);
 
   const showChannelOsd = useCallback((ch: Channel) => {
     setChannelOsd(ch);
@@ -976,11 +1134,7 @@ export function App() {
       }
 
       // === LEFT CHANNEL DRAWER OPEN (or Desktop Sidebar) ===
-      if (
-        e.key === 'Escape' ||
-        (e.key === 'Backspace' && !inInput) ||
-        (fullscreenTvMode && leftDrawerOpen && e.key === 'ArrowRight' && !inInput)
-      ) {
+      if (e.key === 'Escape' || (e.key === 'Backspace' && !inInput)) {
         e.preventDefault();
         if (inInput) {
           active?.blur();
@@ -988,6 +1142,26 @@ export function App() {
           setLeftDrawerOpen(false);
         }
         return;
+      }
+
+      // Fast Category Switching with Left / Right D-Pad arrows while browsing channel list!
+      if (!inInput && !searchQuery.trim() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        if (categoryTabs.length > 1) {
+          e.preventDefault();
+          const curCatIdx = Math.max(
+            0,
+            categoryTabs.findIndex((t) => t.id === selectedCategory)
+          );
+          const delta = e.key === 'ArrowRight' ? 1 : -1;
+          const nextTab = categoryTabs[(curCatIdx + delta + categoryTabs.length) % categoryTabs.length];
+          if (nextTab) {
+            setSelectedCategory(nextTab.id);
+            window.requestAnimationFrame(() => {
+              virtualListRef.current?.focusIndex(0, true);
+            });
+          }
+          return;
+        }
       }
 
       // Search input inside Left Channel Drawer: ArrowDown returns to channel list, Enter opens IME
@@ -1052,6 +1226,9 @@ export function App() {
     primaryChannel?.id,
     secondaryChannel?.id,
     filteredChannels,
+    categoryTabs,
+    selectedCategory,
+    searchQuery,
     numberBuffer,
     pushNumberDigit,
     commitNumberZap,
@@ -1125,6 +1302,44 @@ export function App() {
           <p className="text-[11px] text-emerald-300 font-medium px-1">
             Đã cập nhật: {syncMessage}
           </p>
+        )}
+
+        {/* Compact Fast Category Bar (← / → D-Pad jumps categories in 1 click on TV!) */}
+        {!searchQuery.trim() && categoryTabs.length > 1 && (
+          <div className="space-y-1">
+            <div
+              ref={catBarRef}
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+            >
+              {categoryTabs.map((tab) => {
+                const active = tab.id === selectedCategory;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    tabIndex={isTv ? -1 : 0}
+                    data-cat-id={tab.id}
+                    onClick={() => {
+                      setSelectedCategory(tab.id);
+                      window.requestAnimationFrame(() => virtualListRef.current?.focusIndex(0, true));
+                    }}
+                    className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border ${
+                      active
+                        ? 'bg-rose-600 border-rose-400 text-white'
+                        : 'bg-white/[0.06] border-white/10 text-slate-300 hover:bg-white/15'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            {isTv && (
+              <p className="text-[10px] text-slate-400 px-0.5">
+                ← → Đổi nhóm · ↑ ↓ Chọn kênh · CH+/- Nhảy nhanh · Back Đóng
+              </p>
+            )}
+          </div>
         )}
 
         {/* Dual-Screen Active Slot Switcher (shown only when 2-channel mode is active) */}
@@ -1232,6 +1447,8 @@ export function App() {
               isPipOverlay={isPip && !slot1IsMain}
               dualMode
               dualLayout={dualLayout}
+              aspectMode={aspectMode}
+              inSystemPip={inSystemPip}
               onToggleDualLayout={toggleDualLayout}
               onCyclePipCorner={isPip && !slot1IsMain ? cyclePipCorner : undefined}
               slotLabel={slot1IsMain ? 'Màn hình 1' : isPip ? 'Màn 2' : 'Màn hình 2'}
@@ -1278,6 +1495,8 @@ export function App() {
               dualMode
               dualLayout={dualLayout}
               startupDelayMs={260}
+              aspectMode={aspectMode}
+              inSystemPip={inSystemPip}
               onToggleDualLayout={toggleDualLayout}
               onCyclePipCorner={isPip && !slot2IsMain ? cyclePipCorner : undefined}
               slotLabel={slot2IsMain ? 'Màn hình 1' : isPip ? 'Màn 2' : 'Màn hình 2'}
@@ -1314,6 +1533,8 @@ export function App() {
         onOpenChannelList={fillScreen ? () => setLeftDrawerOpen(true) : undefined}
         onOpenSettings={fillScreen ? () => setPlaylistModalOpen(true) : undefined}
         onToggleDualMode={fillScreen ? toggleDualMode : undefined}
+        aspectMode={aspectMode}
+        inSystemPip={inSystemPip}
         dualMode={false}
       />
     );
@@ -1334,13 +1555,13 @@ export function App() {
         />
       )}
 
-      {/* === FULL-SCREEN TV & TABLET EXPERIENCE === */}
-      {fullscreenTvMode ? (
+      {/* === FULL-SCREEN TV, TABLET & ANDROID SYSTEM PIP EXPERIENCE === */}
+      {fullscreenTvMode || inSystemPip ? (
         <div className="relative w-full h-full overflow-hidden">
           {renderVideoStage(true)}
 
           {/* Exit Fullscreen TV Mode button for Desktop users testing TV mode */}
-          {!isTvOrTablet && !leftDrawerOpen && (
+          {!isTvOrTablet && !leftDrawerOpen && !inSystemPip && (
             <button
               type="button"
               onClick={() => setFullscreenTvMode(false)}
@@ -1547,6 +1768,38 @@ export function App() {
         </div>
       )}
 
+      {/* === QUICK TOAST OSD (Aspect Ratio, Sleep Timer set/warning) === */}
+      {quickToast && !inSystemPip && (
+        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-4 py-2 rounded-2xl bg-black/88 border border-white/15 shadow-2xl text-xs sm:text-sm font-semibold text-white">
+          {quickToast}
+        </div>
+      )}
+
+      {/* === WEB SLEEP TIMER EXPIRED OVERLAY === */}
+      {sleepTriggered && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#090b10]/96 p-6 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-300 mb-3">
+            <Moon className="w-7 h-7" />
+          </div>
+          <h2 className="text-lg font-bold text-white mb-1">Đã hết thời gian hẹn giờ tắt</h2>
+          <p className="text-xs sm:text-sm text-slate-400 mb-5">
+            Phát sóng đã được tạm dừng tự động.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setSleepTriggered(false);
+              document.querySelectorAll('video').forEach((v) => {
+                void v.play().catch(() => {});
+              });
+            }}
+            className="tv-focus px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold cursor-pointer"
+          >
+            Tiếp tục xem
+          </button>
+        </div>
+      )}
+
       {/* === DOUBLE-BACK EXIT PROMPT OSD (Google TV / Android) === */}
       {exitHintVisible && (
         <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-5 py-2.5 rounded-2xl bg-black/90 border border-rose-500/50 backdrop-blur-xl shadow-2xl text-sm font-semibold text-white">
@@ -1634,6 +1887,10 @@ export function App() {
         autoSyncOnStartup={autoSyncOnStartup}
         autoAppUpdate={autoAppUpdate}
         syncState={syncState}
+        aspectMode={aspectMode}
+        sleepRemainingMin={sleepRemainingMin}
+        onSelectAspectMode={handleSelectAspectMode}
+        onSetSleepMinutes={handleSetSleepMinutes}
         onToggleExoPlayer={handleToggleExoPlayer}
         onToggleAutoSync={handleToggleAutoSync}
         onToggleAutoAppUpdate={handleToggleAutoAppUpdate}

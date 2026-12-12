@@ -32,6 +32,8 @@
             android:label="@string/title_activity_main"
             android:launchMode="singleTask"
             android:name=".MainActivity"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:windowSoftInputMode="adjustResize|stateHidden">
 

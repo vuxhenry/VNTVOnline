@@ -63,6 +63,21 @@ export interface VideoQualityLevel {
   bandwidth?: number;
 }
 
+export interface AudioTrackOption {
+  id: string;
+  label: string;
+  language?: string;
+  selected?: boolean;
+}
+
+export interface SubtitleTrackOption {
+  id: string;
+  label: string;
+  language?: string;
+  selected?: boolean;
+}
+
+export type AspectRatioMode = 'fit' | 'fill' | '16:9' | '4:3';
 export type DualLayoutMode = 'split' | 'pip';
 export type PipCorner = 'br' | 'bl' | 'tr' | 'tl';
 export type PlayerStatus = 'idle' | 'resolving' | 'loading' | 'playing' | 'paused' | 'error';

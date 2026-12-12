@@ -9,6 +9,7 @@ import {
   Columns2,
   CornerDownRight,
   History,
+  Languages,
   ListVideo,
   Loader2,
   Maximize,
@@ -27,7 +28,16 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import type { Channel, ChannelEpg, DualLayoutMode, PlayerStatus, VideoQualityLevel } from '../types';
+import type {
+  AspectRatioMode,
+  AudioTrackOption,
+  Channel,
+  ChannelEpg,
+  DualLayoutMode,
+  PlayerStatus,
+  SubtitleTrackOption,
+  VideoQualityLevel
+} from '../types';
 import { buildProxyUrl, resolveStreamSource } from '../utils/streamResolver';
 import { formatTimeHM } from '../utils/epgService';
 import {
@@ -47,6 +57,20 @@ import {
 
 // 1x1 transparent GIF prevents Android System WebView from painting its giant grey default play poster
 const TRANSPARENT_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+function formatLangLabel(lang?: string, name?: string, fallback = 'Mặc định'): string {
+  if (name && name.trim()) return name.trim();
+  const l = (lang || '').trim().toLowerCase();
+  if (!l || l === 'und') return fallback;
+  if (l.startsWith('vi')) return 'Tiếng Việt';
+  if (l.startsWith('en')) return 'Tiếng Anh';
+  if (l.startsWith('ko')) return 'Tiếng Hàn';
+  if (l.startsWith('zh')) return 'Tiếng Trung';
+  if (l.startsWith('ja')) return 'Tiếng Nhật';
+  if (l.startsWith('fr')) return 'Tiếng Pháp';
+  if (l.startsWith('th')) return 'Tiếng Thái';
+  return l.toUpperCase();
+}
 
 interface VideoPlayerProps {
   channel: Channel | null;
@@ -74,6 +98,9 @@ interface VideoPlayerProps {
   dualLayout?: DualLayoutMode;
   onToggleDualLayout?: () => void;
   onCyclePipCorner?: () => void;
+  /** Aspect ratio & System PiP */
+  aspectMode?: AspectRatioMode;
+  inSystemPip?: boolean;
   /** Dual-screen multi-view props */
   compact?: boolean;
   isPipOverlay?: boolean;
@@ -111,6 +138,8 @@ export function VideoPlayer({
   dualLayout = 'split',
   onToggleDualLayout,
   onCyclePipCorner,
+  aspectMode = 'fit',
+  inSystemPip = false,
   compact = false,
   isPipOverlay = false,
   startupDelayMs = 0,
@@ -155,11 +184,18 @@ export function VideoPlayer({
     setNativeActive(active);
   }, []);
 
-  // Quality selector state (#8)
+  // Quality, Audio/Subtitle Tracks & Sleep Timer menu state
   const [qualities, setQualities] = useState<VideoQualityLevel[]>([]);
   const [selectedQuality, setSelectedQuality] = useState<string>('auto');
+  const [audioTracks, setAudioTracks] = useState<AudioTrackOption[]>([]);
+  const [selectedAudioId, setSelectedAudioId] = useState<string>('auto');
+  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrackOption[]>([]);
+  const [selectedSubtitleId, setSelectedSubtitleId] = useState<string>('off');
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+  const [trackMenuOpen, setTrackMenuOpen] = useState(false);
+  const [reconnectCountdown, setReconnectCountdown] = useState<number | null>(null);
+  const reconnectAttemptsRef = useRef(0);
   const [clockText, setClockText] = useState<string>(() => formatTimeHM(Date.now()));
 
   useEffect(() => {
@@ -185,9 +221,80 @@ export function VideoPlayer({
   useEffect(() => {
     setQualities([]);
     setSelectedQuality('auto');
+    setAudioTracks([]);
+    setSelectedAudioId('auto');
+    setSubtitleTracks([]);
+    setSelectedSubtitleId('off');
     setQualityMenuOpen(false);
     setSourceMenuOpen(false);
+    setTrackMenuOpen(false);
+    setReconnectCountdown(null);
+    reconnectAttemptsRef.current = 0;
   }, [channel?.id, sourceIndex]);
+
+  // Keep native Android System PiP aware of active playback on Phone & Tablet
+  useEffect(() => {
+    if (dualMode && !isSelectedSlot) return;
+    window.VNTVNative?.setPlaybackActive?.(isPlaying && !isRadio);
+    return () => {
+      if (!dualMode) window.VNTVNative?.setPlaybackActive?.(false);
+    };
+  }, [isPlaying, isRadio, dualMode, isSelectedSlot]);
+
+  // Sync Aspect Ratio changes immediately to Native ExoPlayer
+  useEffect(() => {
+    if (nativeActive) {
+      void NativePlayer.setAspectRatio({ mode: aspectMode }).catch(() => {});
+    }
+  }, [aspectMode, nativeActive]);
+
+  // Auto-Reconnect on network recovery ('online' event) and transient stream errors (3 backed-off retries)
+  useEffect(() => {
+    if (status === 'playing') {
+      reconnectAttemptsRef.current = 0;
+      setReconnectCountdown(null);
+      return;
+    }
+    if (status !== 'error' || !channel) return;
+
+    const triggerReconnect = () => {
+      triedSourcesRef.current = new Set();
+      if (activeSource) clearSourceUnhealthy(activeSource);
+      setProxyState({ key: streamKey, enabled: false });
+      setReconnectCountdown(null);
+      setRetryToken((t) => t + 1);
+    };
+
+    const onOnline = () => {
+      reconnectAttemptsRef.current = 0;
+      setStatusNote('Đã có mạng trở lại — đang tự kết nối lại...');
+      triggerReconnect();
+    };
+    window.addEventListener('online', onOnline);
+
+    const delaysSec = [4, 8, 15];
+    const attempt = reconnectAttemptsRef.current;
+    let tickId: number | null = null;
+    if (attempt < delaysSec.length) {
+      let remaining = delaysSec[attempt];
+      setReconnectCountdown(remaining);
+      tickId = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          if (tickId !== null) window.clearInterval(tickId);
+          reconnectAttemptsRef.current = attempt + 1;
+          triggerReconnect();
+        } else {
+          setReconnectCountdown(remaining);
+        }
+      }, 1000);
+    }
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      if (tickId !== null) window.clearInterval(tickId);
+    };
+  }, [status, channel, activeSource, streamKey]);
 
   // Toggle transparent WebView root class when Native ExoPlayer renders behind WebView
   useEffect(() => {
@@ -235,6 +342,7 @@ export function VideoPlayer({
     setToolbarKeyNav(false);
     setQualityMenuOpen(false);
     setSourceMenuOpen(false);
+    setTrackMenuOpen(false);
     if (toolbarRef.current?.contains(document.activeElement)) {
       (document.activeElement as HTMLElement | null)?.blur();
     }
@@ -250,6 +358,7 @@ export function VideoPlayer({
         setToolbarKeyNav(false);
         setQualityMenuOpen(false);
         setSourceMenuOpen(false);
+        setTrackMenuOpen(false);
         if (toolbarRef.current?.contains(document.activeElement)) {
           (document.activeElement as HTMLElement | null)?.blur();
         }
@@ -295,9 +404,9 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hudCommand?.seq]);
 
-  // Auto-focus first item whenever Source or Quality dropdown opens
+  // Auto-focus first item whenever any toolbar dropdown opens
   useEffect(() => {
-    if (!sourceMenuOpen && !qualityMenuOpen) return;
+    if (!sourceMenuOpen && !qualityMenuOpen && !trackMenuOpen) return;
     const t = window.setTimeout(() => {
       const items = Array.from(
         dropdownRef.current?.querySelectorAll<HTMLElement>('[data-hud-menu-item="true"]') ?? []
@@ -306,7 +415,7 @@ export function VideoPlayer({
       activeItem?.focus();
     }, 30);
     return () => window.clearTimeout(t);
-  }, [sourceMenuOpen, qualityMenuOpen]);
+  }, [sourceMenuOpen, qualityMenuOpen, trackMenuOpen]);
 
   // TV Remote D-Pad navigation (Up / Down / Left / Right / OK / Back) when Bottom Toolbar is visible!
   useEffect(() => {
@@ -325,7 +434,7 @@ export function VideoPlayer({
         if (!focusedInToolbar) return;
       }
 
-      const isDropdownOpen = sourceMenuOpen || qualityMenuOpen;
+      const isDropdownOpen = sourceMenuOpen || qualityMenuOpen || trackMenuOpen;
 
       if (e.key === 'Escape' || e.key === 'Backspace') {
         e.preventDefault();
@@ -333,6 +442,7 @@ export function VideoPlayer({
         if (isDropdownOpen) {
           setSourceMenuOpen(false);
           setQualityMenuOpen(false);
+          setTrackMenuOpen(false);
           revealHud(6500, true);
         } else {
           hideHud();
@@ -415,7 +525,7 @@ export function VideoPlayer({
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showHud, fillScreen, toolbarKeyNav, blockToolbarKeys, dualMode, isSelectedSlot, sourceMenuOpen, qualityMenuOpen, revealHud, hideHud]);
+  }, [showHud, fillScreen, toolbarKeyNav, blockToolbarKeys, dualMode, isSelectedSlot, sourceMenuOpen, qualityMenuOpen, trackMenuOpen, revealHud, hideHud]);
 
   // Strictly serialize hls.js / Shaka teardown so a previous effect's async shaka.destroy() can never wipe a newly attached stream
   const cleanupWebEngines = useCallback((resetVideoElement = true): Promise<void> => {
@@ -519,6 +629,8 @@ export function VideoPlayer({
   activeSourceRef.current = activeSource;
   const isPipOverlayRef = useRef(isPipOverlay);
   isPipOverlayRef.current = isPipOverlay;
+  const aspectModeRef = useRef(aspectMode);
+  aspectModeRef.current = aspectMode;
 
   // Resume native playback cleanly if Google TV stopped ExoPlayer while backgrounded via HOME
   useEffect(() => {
@@ -543,6 +655,7 @@ export function VideoPlayer({
     const abortCtrl = new AbortController();
     let exoStateSub: { remove: () => Promise<void> } | null = null;
     let exoQualSub: { remove: () => Promise<void> } | null = null;
+    let exoTracksSub: { remove: () => Promise<void> } | null = null;
 
     let stallMonitorId: number | null = null;
 
@@ -672,6 +785,19 @@ export function VideoPlayer({
                   }
                 }
               });
+              exoTracksSub = await NativePlayer.addListener('tracksChanged', (ev) => {
+                if (cancelled) return;
+                if (Array.isArray(ev.audioTracks)) {
+                  setAudioTracks(ev.audioTracks);
+                  const selAudio = ev.audioTracks.find((t) => t.selected);
+                  if (selAudio) setSelectedAudioId(selAudio.id);
+                }
+                if (Array.isArray(ev.subtitleTracks)) {
+                  setSubtitleTracks(ev.subtitleTracks);
+                  const selSub = ev.subtitleTracks.find((t) => t.selected);
+                  setSelectedSubtitleId(selSub ? selSub.id : 'off');
+                }
+              });
 
               markNativePlayerRunning(true);
               await NativePlayer.play({
@@ -679,7 +805,8 @@ export function VideoPlayer({
                 type: resolved.type,
                 clearKeys: resolved.clearKeys,
                 headers: resolved.headers,
-                volume: externalMuted ? 0 : volume
+                volume: externalMuted ? 0 : volume,
+                aspectMode: aspectModeRef.current
               });
               return;
             }
@@ -869,6 +996,40 @@ export function VideoPlayer({
             }
             const sorted = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
             setQualities(sorted);
+
+            // Collect bilingual audio & subtitle tracks from Shaka Player
+            try {
+              const langMap = new Map<string, AudioTrackOption>();
+              for (const tr of tracks) {
+                const lang = (tr.language || '').trim();
+                if (!lang || lang === 'und') continue;
+                if (!langMap.has(lang)) {
+                  langMap.set(lang, {
+                    id: lang,
+                    label: formatLangLabel(lang, tr.label || undefined, lang.toUpperCase()),
+                    language: lang,
+                    selected: Boolean(tr.active)
+                  });
+                } else if (tr.active) {
+                  langMap.get(lang)!.selected = true;
+                }
+              }
+              const shakaAudio = Array.from(langMap.values());
+              setAudioTracks(shakaAudio);
+              const activeAud = shakaAudio.find((t) => t.selected);
+              if (activeAud) setSelectedAudioId(activeAud.id);
+
+              const shakaTexts = player.getTextTracks().map((tt, idx) => ({
+                id: String(tt.id ?? idx),
+                label: formatLangLabel(tt.language, tt.label || undefined, `Phụ đề #${idx + 1}`),
+                language: tt.language,
+                selected: Boolean(tt.active && player.isTextTrackVisible())
+              }));
+              setSubtitleTracks(shakaTexts);
+              const activeSub = shakaTexts.find((t) => t.selected);
+              setSelectedSubtitleId(activeSub ? activeSub.id : 'off');
+            } catch {}
+
             if (topTrack && (topTrack.height || 0) > 0) {
               recordObservedSourceQuality(activeSource, topTrack.height || 0, topTrack.bandwidth || 0);
               if (dualMode) {
@@ -1032,6 +1193,37 @@ export function VideoPlayer({
                 hls.startLevel = bestIdx;
                 hls.nextLevel = bestIdx;
               }
+
+              // Sync HLS multi-audio and subtitle tracks if present
+              const syncHlsTracks = () => {
+                if (cancelled) return;
+                if (Array.isArray(hls.audioTracks) && hls.audioTracks.length > 0) {
+                  setAudioTracks(
+                    hls.audioTracks.map((t, idx) => ({
+                      id: String(idx),
+                      label: formatLangLabel(t.lang, t.name, `Âm thanh #${idx + 1}`),
+                      language: t.lang,
+                      selected: idx === hls.audioTrack
+                    }))
+                  );
+                  if (hls.audioTrack >= 0) setSelectedAudioId(String(hls.audioTrack));
+                }
+                if (Array.isArray(hls.subtitleTracks) && hls.subtitleTracks.length > 0) {
+                  setSubtitleTracks(
+                    hls.subtitleTracks.map((t, idx) => ({
+                      id: String(idx),
+                      label: formatLangLabel(t.lang, t.name, `Phụ đề #${idx + 1}`),
+                      language: t.lang,
+                      selected: idx === hls.subtitleTrack
+                    }))
+                  );
+                  setSelectedSubtitleId(hls.subtitleTrack >= 0 ? String(hls.subtitleTrack) : 'off');
+                }
+              };
+              syncHlsTracks();
+              hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncHlsTracks);
+              hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, syncHlsTracks);
+
               void attemptAutoPlay();
             });
 
@@ -1166,6 +1358,7 @@ export function VideoPlayer({
       }
       void exoStateSub?.remove();
       void exoQualSub?.remove();
+      void exoTracksSub?.remove();
       // Tear down engines synchronously via serialized chain; only reset <video> here if unmounting (not superseded)
       const isSuperseding = playbackSeqRef.current !== mySeq;
       void cleanupWebEngines(!isSuperseding);
@@ -1234,6 +1427,57 @@ export function VideoPlayer({
       }
     },
     [nativeActive, revealHud, dualMode]
+  );
+
+  const applyAudioTrack = useCallback(
+    (trackId: string) => {
+      setSelectedAudioId(trackId);
+      setTrackMenuOpen(false);
+      revealHud();
+
+      if (nativeActive) {
+        void NativePlayer.setAudioTrack({ id: trackId }).catch(() => {});
+        return;
+      }
+      if (hlsRef.current) {
+        const idx = Number(trackId);
+        if (!Number.isNaN(idx)) hlsRef.current.audioTrack = idx;
+        return;
+      }
+      if (shakaRef.current) {
+        shakaRef.current.selectAudioLanguage(trackId);
+      }
+    },
+    [nativeActive, revealHud]
+  );
+
+  const applySubtitleTrack = useCallback(
+    (trackId: string) => {
+      setSelectedSubtitleId(trackId);
+      setTrackMenuOpen(false);
+      revealHud();
+
+      if (nativeActive) {
+        void NativePlayer.setSubtitleTrack({ id: trackId }).catch(() => {});
+        return;
+      }
+      if (hlsRef.current) {
+        hlsRef.current.subtitleTrack = trackId === 'off' ? -1 : Number(trackId);
+        return;
+      }
+      if (shakaRef.current) {
+        if (trackId === 'off') {
+          shakaRef.current.setTextTrackVisibility(false);
+        } else {
+          const match = shakaRef.current.getTextTracks().find((t) => String(t.id) === trackId);
+          if (match) {
+            shakaRef.current.selectTextTrack(match);
+            shakaRef.current.setTextTrackVisibility(true);
+          }
+        }
+      }
+    },
+    [nativeActive, revealHud]
   );
 
   // Sync browser fullscreen state
@@ -1323,7 +1567,15 @@ export function VideoPlayer({
     revealHud();
   }, [revealHud]);
 
+  const canUseAndroidSystemPip =
+    typeof window !== 'undefined' && Boolean(window.VNTVNative?.isSystemPipSupported?.());
+
   const togglePip = useCallback(async () => {
+    if (typeof window !== 'undefined' && window.VNTVNative?.isSystemPipSupported?.()) {
+      hideHud();
+      window.VNTVNative.enterSystemPip?.();
+      return;
+    }
     const video = videoRef.current;
     if (!video || !document.pictureInPictureEnabled) return;
     try {
@@ -1333,7 +1585,7 @@ export function VideoPlayer({
         await video.requestPictureInPicture();
       }
     } catch {}
-  }, []);
+  }, [hideHud]);
 
   // Global F / M / MediaPlayPause shortcuts
   useEffect(() => {
@@ -1412,7 +1664,15 @@ export function VideoPlayer({
         }}
         onPause={() => setIsPlaying(false)}
         onDoubleClick={toggleFullscreen}
-        className={`w-full h-full object-contain ${
+        className={`${
+          aspectMode === 'fill'
+            ? 'w-full h-full object-cover'
+            : aspectMode === '16:9'
+              ? 'w-full h-full object-fill'
+              : aspectMode === '4:3'
+                ? 'h-full aspect-[4/3] max-w-full mx-auto object-fill'
+                : 'w-full h-full object-contain'
+        } ${
           nativeActive
             ? 'hidden pointer-events-none'
             : isRadio
@@ -1488,7 +1748,12 @@ export function VideoPlayer({
             <AlertCircle className="w-6 h-6" />
           </div>
           <h3 className="text-sm sm:text-base font-bold text-white mb-1">Không thể kết nối nguồn phát</h3>
-          <p className="text-xs text-slate-400 max-w-md mb-4">{errorMsg}</p>
+          <p className="text-xs text-slate-400 max-w-md mb-2">{errorMsg}</p>
+          {reconnectCountdown !== null && (
+            <p className="text-xs text-amber-300 font-medium mb-3">
+              Đang tự kết nối lại sau {reconnectCountdown}s...
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
@@ -1557,8 +1822,8 @@ export function VideoPlayer({
         </button>
       )}
 
-      {/* Unified Bottom Glassmorphism Cinema HUD (Top of screen completely unobstructed!) */}
-      {channel && (
+      {/* Unified Bottom Glassmorphism Cinema HUD (Hidden cleanly when shrunk into Android System PiP) */}
+      {channel && !inSystemPip && (
         <div
           className={`absolute inset-0 z-30 flex flex-col justify-end transition-opacity duration-300 pointer-events-none ${
             showHud || !isPlaying || status === 'error' ? 'opacity-100' : 'opacity-0'
@@ -2054,6 +2319,7 @@ export function VideoPlayer({
                         onClick={(e) => {
                           e.stopPropagation();
                           setQualityMenuOpen(false);
+                          setTrackMenuOpen(false);
                           setSourceMenuOpen((v) => !v);
                         }}
                         title="Chọn nguồn phát dự phòng"
@@ -2120,6 +2386,7 @@ export function VideoPlayer({
                         onClick={(e) => {
                           e.stopPropagation();
                           setSourceMenuOpen(false);
+                          setTrackMenuOpen(false);
                           setQualityMenuOpen((v) => !v);
                         }}
                         title="Chọn độ phân giải video"
@@ -2168,11 +2435,95 @@ export function VideoPlayer({
                     </div>
                   )}
 
+                  {/* Bilingual Audio Track & Subtitle Selector (shown automatically when stream has multi-audio or subtitles) */}
+                  {!isRadio && (audioTracks.length > 1 || subtitleTracks.length > 0) && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        data-hud-btn="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSourceMenuOpen(false);
+                          setQualityMenuOpen(false);
+                          setTrackMenuOpen((v) => !v);
+                        }}
+                        title="Ngôn ngữ âm thanh & Phụ đề"
+                        className="tv-focus inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <Languages className="w-3.5 h-3.5 text-emerald-300" />
+                        <span className="hidden xl:inline">Âm/Phụ đề</span>
+                      </button>
+
+                      {trackMenuOpen && (
+                        <div
+                          ref={dropdownRef}
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute bottom-12 right-0 z-30 min-w-[180px] p-1.5 rounded-xl bg-[#10141f]/95 border border-white/15 backdrop-blur-xl shadow-2xl space-y-1 max-h-64 overflow-y-auto thin-scroll"
+                        >
+                          {audioTracks.length > 1 && (
+                            <div className="space-y-0.5">
+                              <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Âm thanh
+                              </p>
+                              {audioTracks.map((tr) => (
+                                <button
+                                  key={`aud-${tr.id}`}
+                                  type="button"
+                                  data-hud-menu-item="true"
+                                  data-active={selectedAudioId === tr.id ? 'true' : 'false'}
+                                  onClick={() => applyAudioTrack(tr.id)}
+                                  className={`tv-focus w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer truncate ${
+                                    selectedAudioId === tr.id ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {tr.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {subtitleTracks.length > 0 && (
+                            <div className="space-y-0.5 pt-1 border-t border-white/10">
+                              <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Phụ đề
+                              </p>
+                              <button
+                                type="button"
+                                data-hud-menu-item="true"
+                                data-active={selectedSubtitleId === 'off' ? 'true' : 'false'}
+                                onClick={() => applySubtitleTrack('off')}
+                                className={`tv-focus w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                                  selectedSubtitleId === 'off' ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                                }`}
+                              >
+                                Tắt phụ đề
+                              </button>
+                              {subtitleTracks.map((tr) => (
+                                <button
+                                  key={`sub-${tr.id}`}
+                                  type="button"
+                                  data-hud-menu-item="true"
+                                  data-active={selectedSubtitleId === tr.id ? 'true' : 'false'}
+                                  onClick={() => applySubtitleTrack(tr.id)}
+                                  className={`tv-focus w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer truncate ${
+                                    selectedSubtitleId === tr.id ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {tr.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     data-hud-btn="true"
                     onClick={(e) => {
                       e.stopPropagation();
+                      reconnectAttemptsRef.current = 0;
                       setRetryToken((t) => t + 1);
                     }}
                     title="Tải lại luồng"
@@ -2197,20 +2548,25 @@ export function VideoPlayer({
                     </button>
                   )}
 
-                  {!compact && !isRadio && !nativeActive && typeof document !== 'undefined' && document.pictureInPictureEnabled && (
-                    <button
-                      type="button"
-                      data-hud-btn="true"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void togglePip();
-                      }}
-                      title="Hình trong hình trình duyệt"
-                      className="tv-focus hidden lg:inline-flex p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 transition-colors cursor-pointer"
-                    >
-                      <PictureInPicture2 className="w-4 h-4" />
-                    </button>
-                  )}
+                  {!compact &&
+                    !isRadio &&
+                    (canUseAndroidSystemPip ||
+                      (!nativeActive && typeof document !== 'undefined' && document.pictureInPictureEnabled)) && (
+                      <button
+                        type="button"
+                        data-hud-btn="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void togglePip();
+                        }}
+                        title={canUseAndroidSystemPip ? 'Cửa sổ nổi (PiP hệ thống)' : 'Hình trong hình trình duyệt'}
+                        className={`tv-focus p-1.5 sm:p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 transition-colors cursor-pointer ${
+                          canUseAndroidSystemPip ? 'inline-flex' : 'hidden lg:inline-flex'
+                        }`}
+                      >
+                        <PictureInPicture2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      </button>
+                    )}
 
                   <button
                     type="button"

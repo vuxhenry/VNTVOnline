@@ -78,7 +78,7 @@ function ChannelCardImpl({
       }}
       className={`tv-focus group relative flex items-center gap-3 px-3 h-[64px] rounded-xl cursor-pointer transition-all duration-150 border ${
         isActive
-          ? 'bg-gradient-to-r from-rose-500/22 via-rose-500/10 to-transparent border-rose-500/55 shadow-lg shadow-rose-950/20'
+          ? 'bg-gradient-to-r from-rose-500/22 via-rose-500/12 to-rose-500/[0.04] border-rose-400/80 ring-1 ring-inset ring-rose-400/45'
           : isFavorite
             ? 'bg-amber-500/[0.04] hover:bg-amber-500/[0.09] border-amber-500/20 hover:border-amber-400/35'
             : 'bg-white/[0.025] hover:bg-white/[0.06] border-white/[0.05] hover:border-white/15'

@@ -14,6 +14,9 @@ declare global {
       hideSoftKeyboard?: () => void;
       setTextInputActive?: (active: boolean) => void;
       setOverlayOpen?: (open: boolean) => void;
+      setPlaybackActive?: (active: boolean) => void;
+      isSystemPipSupported?: () => boolean;
+      enterSystemPip?: () => boolean;
       exitApp?: () => void;
     };
   }
